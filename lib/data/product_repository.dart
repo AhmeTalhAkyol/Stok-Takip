@@ -41,15 +41,33 @@ class ProductRepository {
   Future<List<ProductSearchResult>> search(String query, {int limit = 50}) async {
     final q = query.trim();
     if (q.isEmpty) return [];
-    // Türkçe karakter duyarsız arama için ad filtresi Dart tarafında yapılır.
+    return listAll(query: q, includeInactive: false, limit: limit);
+  }
+
+  /// Tüm ürünleri (veya aramaya uyanları) listeler.
+  /// [includeInactive] true ise pasif ürünler de dahil edilir.
+  Future<List<ProductSearchResult>> listAll({
+    String query = '',
+    bool includeInactive = false,
+    int limit = 200,
+  }) async {
+    final q = query.trim();
     final folded = foldForSearch(q);
-    final rows = await _db.query('products', where: 'is_active = 1');
-    final matches = rows.map(Product.fromMap).where((p) =>
-        p.barcode.contains(q) || foldForSearch(p.name).contains(folded)).toList()
+    final rows = await _db.query(
+      'products',
+      where: includeInactive ? null : 'is_active = 1',
+    );
+    final matches = rows.map(Product.fromMap).where((p) {
+      if (q.isEmpty) return true;
+      return p.barcode.contains(q) || foldForSearch(p.name).contains(folded);
+    }).toList()
       ..sort((a, b) {
-        final ea = a.barcode == q ? 0 : 1;
-        final eb = b.barcode == q ? 0 : 1;
-        if (ea != eb) return ea - eb;
+        if (q.isNotEmpty) {
+          final ea = a.barcode == q ? 0 : 1;
+          final eb = b.barcode == q ? 0 : 1;
+          if (ea != eb) return ea - eb;
+        }
+        if (a.isActive != b.isActive) return a.isActive ? -1 : 1;
         return foldForSearch(a.name).compareTo(foldForSearch(b.name));
       });
     final results = <ProductSearchResult>[];

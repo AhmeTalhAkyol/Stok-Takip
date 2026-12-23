@@ -1,0 +1,112 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:stok_takip/data/app_database.dart';
+import 'package:stok_takip/data/product_repository.dart';
+import 'package:stok_takip/domain/models.dart';
+import 'package:stok_takip/features/product_search/product_edit_sheet.dart';
+
+void main() {
+  sqfliteFfiInit();
+  databaseFactory = databaseFactoryFfi;
+
+  group('ProductRepository.listAll', () {
+    late AppDatabase db;
+    late ProductRepository repo;
+
+    setUp(() async {
+      db = await AppDatabase.open(path: inMemoryDatabasePath);
+      repo = ProductRepository(db);
+      await repo.insert(const Product(barcode: '0001', name: 'Süt 1L', sellingPriceKurus: 3000));
+      await repo.insert(const Product(barcode: '0002', name: 'Şeker 1 kg', isActive: false));
+    });
+    tearDown(() => db.close());
+
+    test('pasif ürünler varsayılan olarak gizlenir, istenirse gelir', () async {
+      final activeOnly = await repo.listAll();
+      expect(activeOnly.map((e) => e.product.barcode), ['0001']);
+
+      final all = await repo.listAll(includeInactive: true);
+      expect(all.map((e) => e.product.barcode), ['0001', '0002']);
+    });
+
+    test('güncelleme ad, fiyat, koli ve aktifliği değiştirir ama stoğa dokunmaz', () async {
+      await db.db.rawUpdate('UPDATE products SET current_stock = 15 WHERE barcode = ?', ['0001']);
+      await repo.update(const Product(
+        barcode: '0001',
+        name: 'Tam Yağlı Süt',
+        sellingPriceKurus: 3550,
+        currentStock: 0, // yok sayılmalı
+        packSize: 12,
+        isActive: false,
+      ));
+      final p = (await repo.getByBarcode('0001'))!;
+      expect(p.name, 'Tam Yağlı Süt');
+      expect(p.sellingPriceKurus, 3550);
+      expect(p.packSize, 12);
+      expect(p.isActive, false);
+      expect(p.currentStock, 15);
+    });
+  });
+
+  group('ProductEditSheet', () {
+    Future<Product?> open(
+      WidgetTester tester, {
+      Product? product,
+      required Future<void> Function() interact,
+    }) async {
+      Product? result;
+      await tester.binding.setSurfaceSize(const Size(800, 1400));
+      await tester.pumpWidget(MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () async => result = await showProductEditSheet(context, product: product),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await interact();
+      await tester.pumpAndSettle();
+      return result;
+    }
+
+    testWidgets('yeni ürün baştaki sıfırlarla oluşturulur', (tester) async {
+      final p = await open(tester, interact: () async {
+        await tester.enterText(find.widgetWithText(TextFormField, 'Barkod *'), '0098765');
+        await tester.enterText(find.widgetWithText(TextFormField, 'Ürün adı *'), 'Çay 500g');
+        await tester.enterText(find.widgetWithText(TextFormField, 'Satış fiyatı'), '125,50');
+        await tester.enterText(find.widgetWithText(TextFormField, 'Koli içi (ops.)'), '12');
+        await tester.tap(find.text('Ürünü kaydet'));
+      });
+      expect(p!.barcode, '0098765');
+      expect(p.name, 'Çay 500g');
+      expect(p.sellingPriceKurus, 12550);
+      expect(p.packSize, 12);
+      expect(p.isActive, true);
+    });
+
+    testWidgets('mevcut ürün düzenlenir ve pasife alınır', (tester) async {
+      const existing = Product(
+        barcode: '0001',
+        name: 'Süt 1L',
+        sellingPriceKurus: 3000,
+        currentStock: 8,
+      );
+      final p = await open(tester, product: existing, interact: () async {
+        expect(find.text('Barkod: 0001  •  Mevcut stok: 8'), findsOneWidget);
+        await tester.enterText(find.widgetWithText(TextFormField, 'Satış fiyatı'), '34,90');
+        await tester.tap(find.byType(Switch));
+        await tester.pump();
+        await tester.tap(find.text('Değişiklikleri kaydet'));
+      });
+      expect(p!.barcode, '0001');
+      expect(p.sellingPriceKurus, 3490);
+      expect(p.currentStock, 8);
+      expect(p.isActive, false);
+    });
+  });
+}

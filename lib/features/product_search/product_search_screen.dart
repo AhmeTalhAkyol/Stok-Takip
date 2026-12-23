@@ -8,9 +8,13 @@ import 'package:provider/provider.dart';
 import '../../core/money.dart';
 import '../../data/product_repository.dart';
 import '../../domain/models.dart';
+import 'product_edit_sheet.dart';
 
 class ProductSearchScreen extends StatefulWidget {
-  const ProductSearchScreen({super.key});
+  const ProductSearchScreen({super.key, this.refreshTick = 0});
+
+  /// Sekmeye her geçildiğinde artırılarak stok/son alış bilgisinin güncel kalmasını sağlar.
+  final int refreshTick;
 
   @override
   State<ProductSearchScreen> createState() => _ProductSearchScreenState();
@@ -22,7 +26,22 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
   Timer? _debounce;
   List<ProductSearchResult> _results = [];
   String _query = '';
-  bool _loading = false;
+  bool _includeInactive = false;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant ProductSearchScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.refreshTick != widget.refreshTick) {
+      _load();
+    }
+  }
 
   @override
   void dispose() {
@@ -34,25 +53,26 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
 
   void _onChanged(String value) {
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 250), () => _search(value));
+    _debounce = Timer(const Duration(milliseconds: 250), () => _load(value));
   }
 
   /// Bluetooth barkod okuyucu (HID) barkodu yazıp Enter gönderir:
   /// anında arama yapılır ve alan yeni okuma için seçili kalır.
   void _onSubmitted(String value) {
     _debounce?.cancel();
-    _search(value);
+    _load(value);
     _focus.requestFocus();
     _controller.selection = TextSelection(baseOffset: 0, extentOffset: _controller.text.length);
   }
 
-  Future<void> _search(String value) async {
+  Future<void> _load([String? value]) async {
     final repo = context.read<ProductRepository>();
+    final q = (value ?? _controller.text).trim();
     setState(() => _loading = true);
-    final res = await repo.search(value);
+    final res = await repo.listAll(query: q, includeInactive: _includeInactive);
     if (!mounted) return;
     setState(() {
-      _query = value.trim();
+      _query = q;
       _results = res;
       _loading = false;
     });
@@ -67,20 +87,52 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
     for (final s in samples) {
       if (await repo.getByBarcode(s.barcode) == null) await repo.insert(s);
     }
-    if (mounted && _query.isNotEmpty) _search(_query);
+    if (mounted) await _load();
+  }
+
+  Future<void> _createProduct() async {
+    final repo = context.read<ProductRepository>();
+    final messenger = ScaffoldMessenger.of(context);
+    final created = await showProductEditSheet(
+      context,
+      initialBarcode: RegExp(r'^\d+$').hasMatch(_query) ? _query : null,
+    );
+    if (created == null) return;
+    try {
+      await repo.insert(created);
+      if (mounted) await _load();
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Ürün eklenemedi (barkod kayıtlı olabilir): $e')));
+    }
+  }
+
+  Future<void> _editProduct(Product product) async {
+    final repo = context.read<ProductRepository>();
+    final updated = await showProductEditSheet(context, product: product);
+    if (updated == null) return;
+    await repo.update(updated);
+    if (mounted) await _load();
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Ürün Arama')),
-      floatingActionButton: kDebugMode
-          ? FloatingActionButton.small(
+      appBar: AppBar(
+        title: const Text('Ürün Arama'),
+        actions: [
+          if (kDebugMode)
+            IconButton(
               tooltip: 'Örnek ürün ekle (debug)',
+              icon: const Icon(Icons.playlist_add),
               onPressed: _addSample,
-              child: const Icon(Icons.add),
-            )
-          : null,
+            ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _createProduct,
+        icon: const Icon(Icons.add),
+        label: const Text('Yeni Ürün'),
+      ),
       body: Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
@@ -88,7 +140,7 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
           child: Column(
             children: [
               Padding(
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
                 child: TextField(
                   controller: _controller,
                   focusNode: _focus,
@@ -106,11 +158,31 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
                             icon: const Icon(Icons.clear),
                             onPressed: () {
                               _controller.clear();
-                              _search('');
+                              _load('');
                               _focus.requestFocus();
                             },
                           ),
                   ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                child: Row(
+                  children: [
+                    Text(
+                      '${_results.length} ürün',
+                      style: Theme.of(context).textTheme.labelMedium,
+                    ),
+                    const Spacer(),
+                    FilterChip(
+                      label: const Text('Pasifleri göster'),
+                      selected: _includeInactive,
+                      onSelected: (v) {
+                        setState(() => _includeInactive = v);
+                        _load();
+                      },
+                    ),
+                  ],
                 ),
               ),
               if (_loading) const LinearProgressIndicator(),
@@ -123,24 +195,33 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
   }
 
   Widget _buildResults() {
-    if (_query.isEmpty) {
-      return const Center(child: Text('Aramak için ad yazın veya barkod okutun.'));
-    }
-    if (_results.isEmpty) {
+    if (!_loading && _results.isEmpty) {
+      if (_query.isEmpty) {
+        return const Center(
+          child: Text('Henüz kayıtlı ürün yok. "Yeni Ürün" ile ekleyebilirsiniz.'),
+        );
+      }
       return Center(child: Text('"$_query" için ürün bulunamadı.'));
     }
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 80),
-      itemCount: _results.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemBuilder: (_, i) => _ProductCard(result: _results[i]),
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView.separated(
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 88),
+        itemCount: _results.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 8),
+        itemBuilder: (_, i) => _ProductCard(
+          result: _results[i],
+          onTap: () => _editProduct(_results[i].product),
+        ),
+      ),
     );
   }
 }
 
 class _ProductCard extends StatelessWidget {
-  const _ProductCard({required this.result});
+  const _ProductCard({required this.result, required this.onTap});
   final ProductSearchResult result;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -148,32 +229,58 @@ class _ProductCard extends StatelessWidget {
     final last = result.lastPurchase;
     final theme = Theme.of(context);
     return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(p.name, style: theme.textTheme.titleMedium),
-            Text(p.barcode, style: theme.textTheme.bodySmall),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                _Info(label: 'Satış fiyatı', value: Money.format(p.sellingPriceKurus, withSymbol: true)),
-                _Info(label: 'Mevcut stok', value: '${p.currentStock}'),
-              ],
-            ),
-            const Divider(height: 20),
-            if (last == null)
-              Text('Henüz alış kaydı yok', style: theme.textTheme.bodyMedium)
-            else
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
               Row(
                 children: [
-                  _Info(label: 'Son alış tarihi', value: DateFormat('dd.MM.yyyy').format(last.date)),
-                  _Info(label: 'Son alış adedi', value: '${last.quantity}'),
-                  _Info(label: 'Birim alış', value: Money.format(last.unitPriceKurus, withSymbol: true)),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(p.name, style: theme.textTheme.titleMedium),
+                        Text(
+                          '${p.barcode}${p.packSize == null ? '' : '  •  Koli: ${p.packSize}'}',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (!p.isActive)
+                    Chip(
+                      label: const Text('Pasif'),
+                      visualDensity: VisualDensity.compact,
+                      backgroundColor: theme.colorScheme.surfaceContainerHighest,
+                    ),
+                  const SizedBox(width: 4),
+                  const Icon(Icons.edit_outlined, size: 18),
                 ],
               ),
-          ],
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  _Info(label: 'Satış fiyatı', value: Money.format(p.sellingPriceKurus, withSymbol: true)),
+                  _Info(label: 'Mevcut stok', value: '${p.currentStock}'),
+                ],
+              ),
+              const Divider(height: 20),
+              if (last == null)
+                Text('Henüz alış kaydı yok', style: theme.textTheme.bodyMedium)
+              else
+                Row(
+                  children: [
+                    _Info(label: 'Son alış tarihi', value: DateFormat('dd.MM.yyyy').format(last.date)),
+                    _Info(label: 'Son alış adedi', value: '${last.quantity}'),
+                    _Info(label: 'Birim alış', value: Money.format(last.unitPriceKurus, withSymbol: true)),
+                  ],
+                ),
+            ],
+          ),
         ),
       ),
     );

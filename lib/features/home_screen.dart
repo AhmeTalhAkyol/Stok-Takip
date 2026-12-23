@@ -13,6 +13,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _index = 0;
+  int _searchRefreshTick = 0;
   int _historyRefreshTick = 0;
 
   static const _destinations = [
@@ -24,6 +25,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void _selectTab(int i) {
     setState(() {
       _index = i;
+      if (i == 0) _searchRefreshTick++;
       if (i == 2) _historyRefreshTick++;
     });
   }
@@ -31,7 +33,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final pages = [
-      const ProductSearchScreen(),
+      ProductSearchScreen(refreshTick: _searchRefreshTick),
       const ReceiptStartScreen(),
       ReceiptHistoryScreen(refreshTick: _historyRefreshTick),
     ];

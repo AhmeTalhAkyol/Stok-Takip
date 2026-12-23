@@ -1,0 +1,225 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../core/money.dart';
+import '../../domain/models.dart';
+
+/// Yeni ürün ekleme veya mevcut ürünü düzenleme/pasife alma paneli.
+Future<Product?> showProductEditSheet(
+  BuildContext context, {
+  Product? product,
+  String? initialBarcode,
+}) {
+  return showModalBottomSheet<Product>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    useSafeArea: true,
+    builder: (_) => ProductEditSheet(
+      product: product,
+      initialBarcode: initialBarcode,
+    ),
+  );
+}
+
+class ProductEditSheet extends StatefulWidget {
+  const ProductEditSheet({
+    super.key,
+    this.product,
+    this.initialBarcode,
+  });
+
+  final Product? product;
+  final String? initialBarcode;
+
+  @override
+  State<ProductEditSheet> createState() => _ProductEditSheetState();
+}
+
+class _ProductEditSheetState extends State<ProductEditSheet> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _barcode;
+  late final TextEditingController _name;
+  late final TextEditingController _sellPrice;
+  late final TextEditingController _packSize;
+  late bool _isActive;
+
+  bool get _isEdit => widget.product != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final p = widget.product;
+    _barcode = TextEditingController(text: p?.barcode ?? widget.initialBarcode ?? '');
+    _name = TextEditingController(text: p?.name ?? '');
+    _sellPrice = TextEditingController(
+      text: p != null && p.sellingPriceKurus > 0 ? Money.format(p.sellingPriceKurus) : '',
+    );
+    _packSize = TextEditingController(text: p?.packSize?.toString() ?? '');
+    _isActive = p?.isActive ?? true;
+  }
+
+  @override
+  void dispose() {
+    _barcode.dispose();
+    _name.dispose();
+    _sellPrice.dispose();
+    _packSize.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (!_formKey.currentState!.validate()) return;
+    final packText = _packSize.text.trim();
+    final pack = packText.isEmpty ? null : int.tryParse(packText);
+    final sellText = _sellPrice.text.trim();
+    final sellKurus = sellText.isEmpty ? 0 : Money.parseToKurus(sellText)!;
+    Navigator.pop(
+      context,
+      Product(
+        barcode: _isEdit ? widget.product!.barcode : _barcode.text.trim(),
+        name: _name.text.trim(),
+        sellingPriceKurus: sellKurus,
+        currentStock: widget.product?.currentStock ?? 0,
+        packSize: pack,
+        isActive: _isActive,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final p = widget.product;
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: Form(
+              key: _formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(_isEdit ? 'Ürünü Düzenle' : 'Yeni Ürün', style: theme.textTheme.titleLarge),
+                  if (_isEdit) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      'Barkod: ${p!.barcode}  •  Mevcut stok: ${p.currentStock}',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  if (!_isEdit) ...[
+                    TextFormField(
+                      controller: _barcode,
+                      autofocus: _barcode.text.isEmpty,
+                      textInputAction: TextInputAction.next,
+                      decoration: const InputDecoration(
+                        labelText: 'Barkod *',
+                        prefixIcon: Icon(Icons.qr_code),
+                        border: OutlineInputBorder(),
+                      ),
+                      validator: (v) =>
+                          (v == null || v.trim().isEmpty) ? 'Barkod zorunlu' : null,
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  TextFormField(
+                    controller: _name,
+                    autofocus: _isEdit || _barcode.text.isNotEmpty,
+                    textCapitalization: TextCapitalization.sentences,
+                    textInputAction: TextInputAction.next,
+                    decoration: const InputDecoration(
+                      labelText: 'Ürün adı *',
+                      border: OutlineInputBorder(),
+                    ),
+                    validator: (v) =>
+                        (v == null || v.trim().isEmpty) ? 'Ürün adı zorunlu' : null,
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextFormField(
+                          controller: _sellPrice,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+                          textInputAction: TextInputAction.next,
+                          decoration: const InputDecoration(
+                            labelText: 'Satış fiyatı',
+                            suffixText: '₺',
+                            border: OutlineInputBorder(),
+                          ),
+                          validator: (v) => (v != null &&
+                                  v.trim().isNotEmpty &&
+                                  Money.parseToKurus(v) == null)
+                              ? 'Geçersiz tutar'
+                              : null,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextFormField(
+                          controller: _packSize,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                          textInputAction: TextInputAction.done,
+                          onFieldSubmitted: (_) => _submit(),
+                          decoration: const InputDecoration(
+                            labelText: 'Koli içi (ops.)',
+                            border: OutlineInputBorder(),
+                          ),
+                          validator: (v) {
+                            if (v == null || v.trim().isEmpty) return null;
+                            final n = int.tryParse(v.trim());
+                            if (n == null || n <= 0) return 'Geçersiz sayı';
+                            return null;
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_isEdit) ...[
+                    const SizedBox(height: 8),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Aktif ürün'),
+                      subtitle: const Text('Pasif ürünler standart aramada gizlenir'),
+                      value: _isActive,
+                      onChanged: (v) => setState(() => _isActive = v),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => Navigator.pop(context),
+                          child: const Text('Vazgeç'),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        flex: 2,
+                        child: FilledButton.icon(
+                          onPressed: _submit,
+                          icon: const Icon(Icons.save),
+                          label: Text(_isEdit ? 'Değişiklikleri kaydet' : 'Ürünü kaydet'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
