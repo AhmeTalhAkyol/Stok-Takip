@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/barcode_scanner_view.dart';
 import '../../core/money.dart';
 import '../../core/scale_barcode.dart';
 import '../../data/product_repository.dart';
@@ -29,16 +30,7 @@ class _SalesScreenState extends State<SalesScreen> {
   final _scanner = MobileScannerController(
     autoStart: false,
     detectionSpeed: DetectionSpeed.noDuplicates,
-    formats: const [
-      BarcodeFormat.ean13,
-      BarcodeFormat.ean8,
-      BarcodeFormat.upcA,
-      BarcodeFormat.upcE,
-      BarcodeFormat.code128,
-      BarcodeFormat.code39,
-      BarcodeFormat.itf2of5,
-      BarcodeFormat.qrCode,
-    ],
+    formats: BarcodeValidator.retailFormats,
   );
   final _cart = SaleCart();
   final _manualController = TextEditingController();
@@ -77,19 +69,15 @@ class _SalesScreenState extends State<SalesScreen> {
     super.dispose();
   }
 
-  void _onDetect(BarcodeCapture capture) {
-    final code = capture.barcodes
-        .map((b) => b.rawValue)
-        .firstWhere((v) => v != null && v.trim().isNotEmpty, orElse: () => null);
-    if (code == null || _busy) return;
-    final trimmed = code.trim();
-    if (trimmed == _lastCode &&
+  void _onValidBarcode(String code) {
+    if (_busy) return;
+    if (code == _lastCode &&
         DateTime.now().difference(_lastScanAt) < const Duration(milliseconds: 1500)) {
       return;
     }
-    _lastCode = trimmed;
+    _lastCode = code;
     _lastScanAt = DateTime.now();
-    _addBarcode(trimmed);
+    _addBarcode(code);
   }
 
   void _onManualSubmit(String value) {
@@ -311,22 +299,11 @@ class _SalesScreenState extends State<SalesScreen> {
     return Column(
       children: [
         Expanded(
-          child: ClipRect(
-            child: MobileScanner(
-              controller: _scanner,
-              onDetect: _onDetect,
-              errorBuilder: (context, error) => Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Text(
-                    error.errorCode == MobileScannerErrorCode.permissionDenied
-                        ? 'Kamera izni verilmedi. Barkodu aşağıdan elle veya Bluetooth okuyucuyla okutabilirsiniz.'
-                        : 'Kamera açılamadı: ${error.errorCode.name}',
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-              ),
-            ),
+          child: BarcodeScannerView(
+            controller: _scanner,
+            onValidBarcode: _onValidBarcode,
+            permissionDeniedMessage:
+                'Kamera izni verilmedi. Barkodu aşağıdan elle veya Bluetooth okuyucuyla okutabilirsiniz.',
           ),
         ),
         Padding(

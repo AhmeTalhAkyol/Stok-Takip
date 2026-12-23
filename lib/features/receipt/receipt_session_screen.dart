@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/barcode_scanner_view.dart';
 import '../../core/money.dart';
 import '../../data/draft_store.dart';
 import '../../data/product_repository.dart';
@@ -26,16 +27,7 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
   // Android'de varsayılan bundled (çevrim dışı) ML Kit modeli kullanılır.
   final _scanner = MobileScannerController(
     detectionSpeed: DetectionSpeed.noDuplicates,
-    formats: const [
-      BarcodeFormat.ean13,
-      BarcodeFormat.ean8,
-      BarcodeFormat.upcA,
-      BarcodeFormat.upcE,
-      BarcodeFormat.code128,
-      BarcodeFormat.code39,
-      BarcodeFormat.itf2of5,
-      BarcodeFormat.qrCode,
-    ],
+    formats: BarcodeValidator.retailFormats,
   );
   final _manualController = TextEditingController();
   final _manualFocus = FocusNode();
@@ -69,17 +61,14 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
     super.dispose();
   }
 
-  void _onDetect(BarcodeCapture capture) {
-    final code = capture.barcodes
-        .map((b) => b.rawValue)
-        .firstWhere((v) => v != null && v.trim().isNotEmpty, orElse: () => null);
-    if (code == null || _busy) return;
+  void _onValidBarcode(String code) {
+    if (_busy) return;
     // Kamera devam ettiğinde aynı ürün hâlâ kadrajdaysa hemen tekrar tetiklenmesin.
     if (code == _lastCode &&
         DateTime.now().difference(_resumedAt) < const Duration(milliseconds: 1500)) {
       return;
     }
-    _handleBarcode(code.trim(), fromCamera: true);
+    _handleBarcode(code, fromCamera: true);
   }
 
   /// Bluetooth okuyucu (HID) veya elle girilen barkod.
@@ -256,22 +245,11 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
     return Column(
       children: [
         Expanded(
-          child: ClipRect(
-            child: MobileScanner(
-              controller: _scanner,
-              onDetect: _onDetect,
-              errorBuilder: (context, error) => Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Text(
-                    error.errorCode == MobileScannerErrorCode.permissionDenied
-                        ? 'Kamera izni verilmedi. Barkodu aşağıdan elle veya Bluetooth okuyucuyla girebilirsiniz.'
-                        : 'Kamera açılamadı: ${error.errorCode.name}',
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-              ),
-            ),
+          child: BarcodeScannerView(
+            controller: _scanner,
+            onValidBarcode: _onValidBarcode,
+            permissionDeniedMessage:
+                'Kamera izni verilmedi. Barkodu aşağıdan elle veya Bluetooth okuyucuyla girebilirsiniz.',
           ),
         ),
         Padding(

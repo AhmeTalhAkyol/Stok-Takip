@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/money.dart';
 import '../../core/scale_barcode.dart';
+import '../../core/theme_controller.dart';
 import '../../data/product_repository.dart';
 import '../../domain/models.dart';
 import '../data_transfer/data_transfer_screen.dart';
@@ -122,6 +123,22 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
       appBar: AppBar(
         title: const Text('Ürün Arama'),
         actions: [
+          PopupMenuButton<ThemeMode>(
+            tooltip: 'Tema',
+            icon: Icon(
+              switch (context.watch<ThemeController>().mode) {
+                ThemeMode.dark => Icons.dark_mode,
+                ThemeMode.light => Icons.light_mode,
+                ThemeMode.system => Icons.brightness_auto,
+              },
+            ),
+            onSelected: (m) => context.read<ThemeController>().setMode(m),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: ThemeMode.system, child: Text('Sistem teması')),
+              PopupMenuItem(value: ThemeMode.light, child: Text('Açık tema')),
+              PopupMenuItem(value: ThemeMode.dark, child: Text('Karanlık tema')),
+            ],
+          ),
           IconButton(
             tooltip: 'İçe / Dışa Aktar & Yedekle',
             icon: const Icon(Icons.import_export),
