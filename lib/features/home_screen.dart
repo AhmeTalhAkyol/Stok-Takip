@@ -1,0 +1,53 @@
+import 'package:flutter/material.dart';
+
+import 'product_search/product_search_screen.dart';
+import 'receipt/receipt_start_screen.dart';
+
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  int _index = 0;
+
+  static const _destinations = [
+    NavigationDestination(icon: Icon(Icons.search), label: 'Ürün Arama'),
+    NavigationDestination(icon: Icon(Icons.inventory_2_outlined), label: 'Mal Kabul'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final pages = [
+      const ProductSearchScreen(),
+      const ReceiptStartScreen(),
+    ];
+    final wide = MediaQuery.sizeOf(context).width >= 700;
+    return Scaffold(
+      body: Row(
+        children: [
+          if (wide)
+            NavigationRail(
+              selectedIndex: _index,
+              onDestinationSelected: (i) => setState(() => _index = i),
+              labelType: NavigationRailLabelType.all,
+              destinations: [
+                for (final d in _destinations)
+                  NavigationRailDestination(icon: d.icon, label: Text(d.label)),
+              ],
+            ),
+          Expanded(child: IndexedStack(index: _index, children: pages)),
+        ],
+      ),
+      bottomNavigationBar: wide
+          ? null
+          : NavigationBar(
+              selectedIndex: _index,
+              onDestinationSelected: (i) => setState(() => _index = i),
+              destinations: _destinations,
+            ),
+    );
+  }
+}

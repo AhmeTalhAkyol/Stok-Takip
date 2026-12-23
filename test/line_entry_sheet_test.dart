@@ -1,0 +1,108 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:stok_takip/domain/models.dart';
+import 'package:stok_takip/features/receipt/line_entry_sheet.dart';
+import 'package:stok_takip/features/receipt/receipt_draft.dart';
+
+Future<LineEntryResult?> _open(
+  WidgetTester tester, {
+  Product? product,
+  LastPurchase? last,
+  DraftLine? existing,
+  required Future<void> Function() interact,
+}) async {
+  LineEntryResult? result;
+  await tester.binding.setSurfaceSize(const Size(800, 1400));
+  await tester.pumpWidget(MaterialApp(
+    home: Builder(
+      builder: (context) => Scaffold(
+        body: Center(
+          child: ElevatedButton(
+            onPressed: () async {
+              result = await showLineEntrySheet(context,
+                  barcode: '0012345', product: product, lastPurchase: last, existingLine: existing);
+            },
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    ),
+  ));
+  await tester.tap(find.text('open'));
+  await tester.pumpAndSettle();
+  await interact();
+  await tester.pumpAndSettle();
+  return result;
+}
+
+void main() {
+  const product = Product(barcode: '0012345', name: 'Süt 1L', currentStock: 5);
+  final last = LastPurchase(DateTime(2026, 1, 1), 12, 2500);
+
+  testWidgets('kayıtlı ürün: hızlı buton + son alış fiyatı', (tester) async {
+    final r = await _open(tester, product: product, last: last, interact: () async {
+      expect(find.text('Süt 1L'), findsOneWidget);
+      await tester.tap(find.text('+12'));
+      await tester.pump();
+      await tester.tap(find.text('+6'));
+      await tester.pump();
+      expect(find.text('Satır toplamı: 450,00 ₺'), findsOneWidget);
+      await tester.tap(find.text('Taslağa ekle'));
+    });
+    expect(r!.quantity, 18);
+    expect(r.unitPriceKurus, 2500);
+    expect(r.newProduct, isNull);
+  });
+
+  testWidgets('satır toplamı modu birim fiyatı hesaplar', (tester) async {
+    final r = await _open(tester, product: product, interact: () async {
+      await tester.tap(find.text('+24'));
+      await tester.tap(find.text('Satır toplamı'));
+      await tester.pump();
+      await tester.enterText(find.widgetWithText(TextFormField, 'Satır toplamı (₺)'), '600');
+      await tester.pump();
+      expect(find.text('Birim fiyat: 25,00 ₺'), findsOneWidget);
+      await tester.tap(find.text('Taslağa ekle'));
+    });
+    expect(r!.quantity, 24);
+    expect(r.unitPriceKurus, 2500);
+  });
+
+  testWidgets('kayıtsız ürün oluşturulur', (tester) async {
+    final r = await _open(tester, interact: () async {
+      expect(find.text('Kayıtlı olmayan ürün'), findsOneWidget);
+      await tester.enterText(find.widgetWithText(TextFormField, 'Ürün adı *'), 'Yeni Ürün');
+      await tester.enterText(find.widgetWithText(TextFormField, 'Adet'), '3');
+      await tester.enterText(find.widgetWithText(TextFormField, 'Birim alış fiyatı (₺)'), '10,5');
+      await tester.tap(find.text('Ürünü oluştur ve ekle'));
+    });
+    expect(r!.newProduct!.name, 'Yeni Ürün');
+    expect(r.newProduct!.barcode, '0012345');
+    expect(r.unitPriceKurus, 1050);
+  });
+
+  testWidgets('taslakta varsa üstüne ekle / güncelle seçeneği', (tester) async {
+    final existing = DraftLine(barcode: '0012345', productName: 'Süt 1L', quantity: 6, unitPriceKurus: 2500);
+    final r = await _open(tester, product: product, existing: existing, interact: () async {
+      expect(find.text('Üstüne ekle'), findsOneWidget);
+      await tester.tap(find.text('+6'));
+      await tester.pump();
+      expect(find.text('Yeni toplam: 12 adet'), findsOneWidget);
+      await tester.tap(find.text('Adedi güncelle'));
+      await tester.pump();
+      await tester.tap(find.text('Taslağa ekle'));
+    });
+    expect(r!.mergeMode, MergeMode.replace);
+    expect(r.quantity, 6);
+  });
+
+  testWidgets('adet boşsa kabul edilmez', (tester) async {
+    final r = await _open(tester, product: product, last: last, interact: () async {
+      await tester.tap(find.text('Taslağa ekle'));
+      await tester.pump();
+      expect(find.text('Geçerli bir adet girin'), findsOneWidget);
+      await tester.tap(find.text('Vazgeç'));
+    });
+    expect(r, isNull);
+  });
+}

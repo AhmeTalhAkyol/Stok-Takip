@@ -1,0 +1,365 @@
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/money.dart';
+import '../../data/draft_store.dart';
+import '../../data/product_repository.dart';
+import '../../data/receipt_repository.dart';
+import 'line_entry_sheet.dart';
+import 'receipt_confirm_sheet.dart';
+import 'receipt_draft.dart';
+
+/// Taslak fiş oturumu: üstte kamera, altta satırlar ve genel toplam.
+/// Tablette kamera solda, liste sağda.
+class ReceiptSessionScreen extends StatefulWidget {
+  const ReceiptSessionScreen({super.key, required this.draft});
+  final ReceiptDraft draft;
+
+  @override
+  State<ReceiptSessionScreen> createState() => _ReceiptSessionScreenState();
+}
+
+class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
+  // Android'de varsayılan bundled (çevrim dışı) ML Kit modeli kullanılır.
+  final _scanner = MobileScannerController(
+    detectionSpeed: DetectionSpeed.noDuplicates,
+    formats: const [
+      BarcodeFormat.ean13,
+      BarcodeFormat.ean8,
+      BarcodeFormat.upcA,
+      BarcodeFormat.upcE,
+      BarcodeFormat.code128,
+      BarcodeFormat.code39,
+      BarcodeFormat.itf2of5,
+      BarcodeFormat.qrCode,
+    ],
+  );
+  final _manualController = TextEditingController();
+  final _manualFocus = FocusNode();
+
+  bool _busy = false; // panel açıkken yeni okumaları yok say
+  String? _lastCode;
+  DateTime _resumedAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  ReceiptDraft get draft => widget.draft;
+  late final DraftStore _draftStore = context.read<DraftStore>();
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Her değişiklikte taslak diske yazılır (uygulama kapansa da kaybolmaz).
+    draft.addListener(_persistDraft);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _persistDraft());
+  }
+
+  void _persistDraft() {
+    if (!_saving) _draftStore.save(draft);
+  }
+
+  @override
+  void dispose() {
+    draft.removeListener(_persistDraft);
+    _scanner.dispose();
+    _manualController.dispose();
+    _manualFocus.dispose();
+    super.dispose();
+  }
+
+  void _onDetect(BarcodeCapture capture) {
+    final code = capture.barcodes
+        .map((b) => b.rawValue)
+        .firstWhere((v) => v != null && v.trim().isNotEmpty, orElse: () => null);
+    if (code == null || _busy) return;
+    // Kamera devam ettiğinde aynı ürün hâlâ kadrajdaysa hemen tekrar tetiklenmesin.
+    if (code == _lastCode &&
+        DateTime.now().difference(_resumedAt) < const Duration(milliseconds: 1500)) {
+      return;
+    }
+    _handleBarcode(code.trim(), fromCamera: true);
+  }
+
+  /// Bluetooth okuyucu (HID) veya elle girilen barkod.
+  void _onManualSubmit(String value) {
+    final code = value.trim();
+    _manualController.clear();
+    if (code.isEmpty || _busy) return;
+    _handleBarcode(code, fromCamera: false).then((_) {
+      if (mounted) _manualFocus.requestFocus();
+    });
+  }
+
+  /// Listedeki satıra dokununca düzenleme paneli açılır.
+  void _onLineTap(String barcode) {
+    if (_busy) return;
+    _handleBarcode(barcode, fromCamera: true);
+  }
+
+  Future<void> _handleBarcode(String code, {required bool fromCamera}) async {
+    _busy = true;
+    _lastCode = code;
+    if (fromCamera) await _scanner.pause();
+    try {
+      await _showLineSheet(code);
+    } finally {
+      _busy = false;
+      if (fromCamera && mounted) {
+        _resumedAt = DateTime.now();
+        await _scanner.start();
+      }
+    }
+  }
+
+  /// Barkod paneli: ürün bilgisi / yeni ürün, adet, fiyat, birleştirme seçeneği.
+  Future<void> _showLineSheet(String code) async {
+    final repo = context.read<ProductRepository>();
+    final messenger = ScaffoldMessenger.of(context);
+    final product = await repo.getByBarcode(code);
+    final last = product == null ? null : await repo.lastPurchase(code);
+    if (!mounted) return;
+    final result = await showLineEntrySheet(
+      context,
+      barcode: code,
+      product: product,
+      lastPurchase: last,
+      existingLine: draft.lineFor(code),
+    );
+    if (result == null) return;
+    if (result.newProduct != null) {
+      try {
+        await repo.insert(result.newProduct!);
+      } catch (e) {
+        messenger.showSnackBar(SnackBar(content: Text('Ürün oluşturulamadı: $e')));
+        return;
+      }
+    }
+    if (result.mergeMode == MergeMode.addOnTop && draft.lineFor(code) != null) {
+      draft.addToLine(code, result.quantity, result.unitPriceKurus);
+    } else {
+      draft.putLine(DraftLine(
+        barcode: code,
+        productName: result.productName,
+        quantity: result.quantity,
+        unitPriceKurus: result.unitPriceKurus,
+      ));
+    }
+  }
+  /// Fiş onayı: dip toplam karşılaştırılır, sonra tek transaction ile kaydedilir.
+  Future<void> _confirmReceipt() async {
+    if (_busy) return;
+    _busy = true;
+    final receipts = context.read<ReceiptRepository>();
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    await _scanner.pause();
+    var saved = false;
+    try {
+      if (!mounted) return;
+      final total = await showReceiptConfirmSheet(context, draft);
+      if (total == null) return;
+      final (receipt, entries) = draft.toRecords(totalAmountKurus: total);
+      _saving = true;
+      await receipts.confirmReceipt(receipt, entries);
+      await _draftStore.clear();
+      saved = true;
+      messenger.showSnackBar(SnackBar(
+        content: Text('Fiş kaydedildi: ${entries.length} kalem, '
+            '${Money.format(draft.totalKurus, withSymbol: true)}'),
+      ));
+      navigator.pop(true);
+    } catch (e) {
+      _saving = false;
+      messenger.showSnackBar(SnackBar(
+        content: Text('Kayıt başarısız, hiçbir değişiklik yapılmadı: $e'),
+        backgroundColor: Colors.red,
+      ));
+    } finally {
+      _busy = false;
+      if (!saved && mounted) {
+        _resumedAt = DateTime.now();
+        await _scanner.start();
+      }
+    }
+  }
+
+  Future<bool> _confirmDiscard() async {
+    if (draft.isEmpty) return true;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Taslak silinsin mi?'),
+        content: Text('${draft.lines.length} satırlık taslak fiş kaydedilmeden kapatılacak.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Vazgeç')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Sil ve çık')),
+        ],
+      ),
+    );
+    return ok ?? false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = MediaQuery.sizeOf(context).width >= 700;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        final navigator = Navigator.of(context);
+        if (await _confirmDiscard()) {
+          await _draftStore.clear();
+          navigator.pop(false);
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(draft.supplierName),
+          bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(20),
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text(
+                '${DateFormat('dd.MM.yyyy').format(draft.receiptDate)}'
+                '${draft.receiptNo == null ? '' : '  •  No: ${draft.receiptNo}'}',
+              ),
+            ),
+          ),
+          actions: [
+            IconButton(
+              tooltip: 'Fener',
+              icon: const Icon(Icons.flashlight_on_outlined),
+              onPressed: () => _scanner.toggleTorch(),
+            ),
+          ],
+        ),
+        body: wide
+            ? Row(children: [
+                Expanded(child: _buildScannerArea()),
+                const VerticalDivider(width: 1),
+                Expanded(child: _buildLinesArea()),
+              ])
+            : Column(children: [
+                Expanded(flex: 4, child: _buildScannerArea()),
+                Expanded(flex: 5, child: _buildLinesArea()),
+              ]),
+      ),
+    );
+  }
+
+  Widget _buildScannerArea() {
+    return Column(
+      children: [
+        Expanded(
+          child: ClipRect(
+            child: MobileScanner(
+              controller: _scanner,
+              onDetect: _onDetect,
+              errorBuilder: (context, error) => Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(
+                    error.errorCode == MobileScannerErrorCode.permissionDenied
+                        ? 'Kamera izni verilmedi. Barkodu aşağıdan elle veya Bluetooth okuyucuyla girebilirsiniz.'
+                        : 'Kamera açılamadı: ${error.errorCode.name}',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.all(8),
+          child: TextField(
+            controller: _manualController,
+            focusNode: _manualFocus,
+            textInputAction: TextInputAction.done,
+            onSubmitted: _onManualSubmit,
+            decoration: const InputDecoration(
+              isDense: true,
+              hintText: 'Barkod gir / Bluetooth okuyucu',
+              prefixIcon: Icon(Icons.keyboard),
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildLinesArea() {
+    return ListenableBuilder(
+      listenable: draft,
+      builder: (context, _) {
+        final theme = Theme.of(context);
+        final lines = draft.lines;
+        return Column(
+          children: [
+            Expanded(
+              child: lines.isEmpty
+                  ? const Center(child: Text('Henüz satır yok. Barkod okutun.'))
+                  : ListView.separated(
+                      itemCount: lines.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (_, i) {
+                        final l = lines[lines.length - 1 - i]; // en yeni üstte
+                        return Dismissible(
+                          key: ValueKey(l.barcode),
+                          direction: DismissDirection.endToStart,
+                          background: Container(
+                            color: theme.colorScheme.errorContainer,
+                            alignment: Alignment.centerRight,
+                            padding: const EdgeInsets.only(right: 16),
+                            child: const Icon(Icons.delete_outline),
+                          ),
+                          onDismissed: (_) => draft.removeLine(l.barcode),
+                          child: ListTile(
+                            dense: true,
+                            onTap: () => _onLineTap(l.barcode),
+                            title: Text(l.productName),
+                            subtitle: Text(
+                                '${l.barcode}  •  ${l.quantity} × ${Money.format(l.unitPriceKurus)}'),
+                            trailing: Text(Money.format(l.lineTotalKurus, withSymbol: true),
+                                style: theme.textTheme.titleSmall),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+            Material(
+              color: theme.colorScheme.surfaceContainerHigh,
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('${lines.length} kalem • ${draft.totalQuantity} adet',
+                                style: theme.textTheme.labelMedium),
+                            Text('Toplam: ${Money.format(draft.totalKurus, withSymbol: true)}',
+                                style: theme.textTheme.titleLarge),
+                          ],
+                        ),
+                      ),
+                      FilledButton.icon(
+                        onPressed: lines.isEmpty || _busy ? null : _confirmReceipt,
+                        icon: const Icon(Icons.check),
+                        label: const Text('Fişi Onayla'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
