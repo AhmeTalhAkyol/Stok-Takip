@@ -5,7 +5,7 @@ class AppDatabase {
   AppDatabase._(this.db);
   final Database db;
 
-  static const _version = 4;
+  static const _version = 5;
 
   /// [path] verilmezse uygulamanın veritabanı klasörü kullanılır.
   /// Testlerde [inMemoryDatabasePath] verilebilir.
@@ -24,6 +24,11 @@ class AppDatabase {
           );
         }
         if (oldV < 4) await _createSalesTables(db);
+        if (oldV < 5) {
+          await db.execute(
+            'ALTER TABLE products ADD COLUMN vat_rate INTEGER NOT NULL DEFAULT 1',
+          );
+        }
       },
     );
     return AppDatabase._(db);
@@ -37,6 +42,7 @@ class AppDatabase {
         selling_price_kurus INTEGER NOT NULL DEFAULT 0,
         current_stock INTEGER NOT NULL DEFAULT 0,
         pack_size INTEGER,
+        vat_rate INTEGER NOT NULL DEFAULT 1,
         is_weighted INTEGER NOT NULL DEFAULT 0,
         is_active INTEGER NOT NULL DEFAULT 1
       )''');

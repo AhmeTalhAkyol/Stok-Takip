@@ -68,5 +68,11 @@ class Money {
     if (quantity <= 0) return 0;
     return (totalKurus * 2 + quantity) ~/ (quantity * 2);
   }
+
+  /// KDV hariç tutara yüzde [vatRate] KDV ekler (tam sayı, yarım kuruş yukarı yuvarlanır).
+  static int addVat(int netKurus, int vatRate) {
+    if (vatRate <= 0) return netKurus;
+    return (netKurus * (100 + vatRate) + 50) ~/ 100;
+  }
 }
 

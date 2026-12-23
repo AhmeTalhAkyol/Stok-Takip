@@ -9,6 +9,7 @@ import '../../data/draft_store.dart';
 import '../../data/product_repository.dart';
 import '../../data/receipt_repository.dart';
 import '../../data/supabase_sync_service.dart';
+import '../../domain/models.dart';
 import 'line_entry_sheet.dart';
 import 'receipt_confirm_sheet.dart';
 import 'receipt_draft.dart';
@@ -124,6 +125,18 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
         messenger.showSnackBar(SnackBar(content: Text('Ürün oluşturulamadı: $e')));
         return;
       }
+    } else if (product != null && product.vatRate != result.vatRate) {
+      // Mal kabulde KDV oranı değiştirildiyse ürün kartında da hatırla.
+      await repo.update(Product(
+        barcode: product.barcode,
+        name: product.name,
+        sellingPriceKurus: product.sellingPriceKurus,
+        currentStock: product.currentStock,
+        packSize: product.packSize,
+        vatRate: result.vatRate,
+        isWeighted: product.isWeighted,
+        isActive: product.isActive,
+      ));
     }
     if (result.mergeMode == MergeMode.addOnTop && draft.lineFor(code) != null) {
       draft.addToLine(code, result.quantity, result.unitPriceKurus);

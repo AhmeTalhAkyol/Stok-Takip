@@ -274,7 +274,8 @@ class _ProductCard extends StatelessWidget {
                       children: [
                         Text(p.name, style: theme.textTheme.titleMedium),
                         Text(
-                          '${p.barcode}${p.isWeighted ? '  •  Kiloluk' : ''}'
+                          '${p.barcode}  •  KDV %${p.vatRate}'
+                          '${p.isWeighted ? '  •  Kiloluk' : ''}'
                           '${p.packSize == null ? '' : '  •  Koli: ${p.packSize}'}',
                           style: theme.textTheme.bodySmall,
                         ),

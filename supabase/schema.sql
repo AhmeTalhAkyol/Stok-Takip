@@ -7,6 +7,7 @@ create table if not exists public.products (
   selling_price_kurus integer not null default 0 check (selling_price_kurus >= 0),
   current_stock integer not null default 0,
   pack_size integer check (pack_size is null or pack_size > 0),
+  vat_rate integer not null default 1 check (vat_rate in (0, 1, 20)),
   is_weighted boolean not null default false,
   is_active boolean not null default true,
   updated_at timestamptz not null default now()

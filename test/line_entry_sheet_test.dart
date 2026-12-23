@@ -105,4 +105,20 @@ void main() {
     });
     expect(r, isNull);
   });
+
+  testWidgets('KDV hariç + %20 (kozmetik) KDV dahil birim fiyatı hesaplar', (tester) async {
+    const cosmetic = Product(barcode: '0012345', name: 'Şampuan', vatRate: 20);
+    final r = await _open(tester, product: cosmetic, interact: () async {
+      await tester.tap(find.text('+6'));
+      await tester.tap(find.text('KDV hariç'));
+      await tester.pump();
+      await tester.enterText(find.widgetWithText(TextFormField, 'Birim alış fiyatı (₺)'), '100');
+      await tester.pump();
+      expect(find.textContaining('birim 120,00 ₺'), findsOneWidget);
+      expect(find.textContaining('toplam 720,00 ₺'), findsOneWidget);
+      await tester.tap(find.text('Taslağa ekle'));
+    });
+    expect(r!.unitPriceKurus, 12000);
+    expect(r.vatRate, 20);
+  });
 }

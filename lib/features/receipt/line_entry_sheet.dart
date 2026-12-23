@@ -8,6 +8,8 @@ import 'receipt_draft.dart';
 
 enum PriceMode { unit, lineTotal }
 
+enum VatInputMode { included, excluded }
+
 enum MergeMode { addOnTop, replace }
 
 /// Panelin sonucu. [newProduct] doluysa önce ürün oluşturulmalı.
@@ -17,6 +19,7 @@ class LineEntryResult {
     required this.productName,
     required this.quantity,
     required this.unitPriceKurus,
+    required this.vatRate,
     required this.mergeMode,
     this.newProduct,
   });
@@ -24,7 +27,8 @@ class LineEntryResult {
   final String barcode;
   final String productName;
   final int quantity;
-  final int unitPriceKurus;
+  final int unitPriceKurus; // KDV DAHİL birim alış fiyatı (kuruş)
+  final int vatRate;
   final MergeMode mergeMode;
   final Product? newProduct;
 }
@@ -80,6 +84,8 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
   final _priceFocus = FocusNode();
 
   PriceMode _priceMode = PriceMode.unit;
+  VatInputMode _vatMode = VatInputMode.included;
+  late int _vatRate;
   MergeMode _mergeMode = MergeMode.addOnTop;
 
   bool get _isNew => widget.product == null;
@@ -87,7 +93,8 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
   @override
   void initState() {
     super.initState();
-    // Fiyatı taslaktaki satırdan veya son alıştan önceden doldur.
+    _vatRate = widget.product?.vatRate ?? 1;
+    // Fiyatı taslaktaki satırdan veya son alıştan önceden doldur (KDV dahil kayıtlıdır).
     final unit = widget.existingLine?.unitPriceKurus ?? widget.lastPurchase?.unitPriceKurus;
     if (unit != null) _price.text = Money.format(unit);
     _qty.addListener(_refresh);
@@ -110,14 +117,21 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
   int? get _quantity => int.tryParse(_qty.text.trim());
   int? get _enteredPrice => Money.parseToKurus(_price.text);
 
-  /// Girilen değere göre birim fiyat (kuruş).
+  /// Girilen değere göre KDV DAHİL birim fiyat (kuruş).
   int? get _unitKurus {
-    final p = _enteredPrice;
+    final raw = _enteredPrice;
     final q = _quantity;
-    if (p == null) return null;
-    if (_priceMode == PriceMode.unit) return p;
+    if (raw == null) return null;
+    final gross = _vatMode == VatInputMode.excluded ? Money.addVat(raw, _vatRate) : raw;
+    if (_priceMode == PriceMode.unit) return gross;
     if (q == null || q <= 0) return null;
-    return Money.unitFromTotal(p, q);
+    return Money.unitFromTotal(gross, q);
+  }
+
+  int? get _grossEnteredKurus {
+    final raw = _enteredPrice;
+    if (raw == null) return null;
+    return _vatMode == VatInputMode.excluded ? Money.addVat(raw, _vatRate) : raw;
   }
 
   int? get _lineTotalKurus {
@@ -165,6 +179,7 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
         productName: name,
         quantity: q,
         unitPriceKurus: unit,
+        vatRate: _vatRate,
         mergeMode: widget.existingLine == null ? MergeMode.replace : _mergeMode,
         newProduct: _isNew
             ? Product(
@@ -172,6 +187,7 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
                 name: name,
                 sellingPriceKurus: Money.parseToKurus(_sellPrice.text) ?? 0,
                 packSize: _packSizeValue,
+                vatRate: _vatRate,
               )
             : null,
       ),
@@ -263,7 +279,7 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
                     ],
                   ),
                   const SizedBox(height: 16),
-                  // FİYAT
+                  // FİYAT & KDV
                   SegmentedButton<PriceMode>(
                     segments: const [
                       ButtonSegment(value: PriceMode.unit, label: Text('Birim fiyat')),
@@ -271,6 +287,39 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
                     ],
                     selected: {_priceMode},
                     onSelectionChanged: (s) => _switchPriceMode(s.first),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: SegmentedButton<VatInputMode>(
+                          segments: const [
+                            ButtonSegment(value: VatInputMode.included, label: Text('KDV dahil')),
+                            ButtonSegment(value: VatInputMode.excluded, label: Text('KDV hariç')),
+                          ],
+                          selected: {_vatMode},
+                          onSelectionChanged: (s) => setState(() => _vatMode = s.first),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      for (final rate in Product.supportedVatRates)
+                        ChoiceChip(
+                          label: Text(
+                            rate == 1
+                                ? '%1 (Gıda)'
+                                : rate == 20
+                                    ? '%20 (Kozmetik/Genel)'
+                                    : '%$rate',
+                          ),
+                          selected: _vatRate == rate,
+                          onSelected: (_) => setState(() => _vatRate = rate),
+                        ),
+                    ],
                   ),
                   const SizedBox(height: 8),
                   TextFormField(
@@ -417,10 +466,14 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
     if (unit == null || total == null) {
       return Text(' ', style: theme.textTheme.bodyMedium);
     }
-    final text = _priceMode == PriceMode.unit
-        ? 'Satır toplamı: ${Money.format(total, withSymbol: true)}'
-        : 'Birim fiyat: ${Money.format(unit, withSymbol: true)}';
-    final diff = _priceMode == PriceMode.lineTotal ? total - (_enteredPrice ?? total) : 0;
+    final grossEntered = _grossEnteredKurus ?? total;
+    final text = _vatMode == VatInputMode.excluded
+        ? 'KDV dahil (+%$_vatRate): birim ${Money.format(unit, withSymbol: true)} • '
+            'toplam ${Money.format(total, withSymbol: true)}'
+        : _priceMode == PriceMode.unit
+            ? 'Satır toplamı: ${Money.format(total, withSymbol: true)}'
+            : 'Birim fiyat: ${Money.format(unit, withSymbol: true)}';
+    final diff = _priceMode == PriceMode.lineTotal ? total - grossEntered : 0;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [

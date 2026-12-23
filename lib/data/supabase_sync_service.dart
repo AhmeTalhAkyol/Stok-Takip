@@ -225,6 +225,7 @@ class SupabaseSyncService extends ChangeNotifier {
             'name': p['name'],
             'selling_price_kurus': p['selling_price_kurus'],
             'pack_size': p['pack_size'],
+            'vat_rate': (p['vat_rate'] as int?) ?? 1,
             'is_weighted': ((p['is_weighted'] as int?) ?? 0) == 1,
             'is_active': (p['is_active'] as int) == 1,
           },
@@ -314,7 +315,7 @@ class SupabaseSyncService extends ChangeNotifier {
   Future<(int, int, int)> _pull(SupabaseConfig config) async {
     final products = await _fetchTable(
       config,
-      'products?select=barcode,name,selling_price_kurus,current_stock,pack_size,is_weighted,is_active',
+      'products?select=barcode,name,selling_price_kurus,current_stock,pack_size,vat_rate,is_weighted,is_active',
     );
     final receipts = await _fetchTable(
       config,
@@ -349,6 +350,7 @@ class SupabaseSyncService extends ChangeNotifier {
             'selling_price_kurus': (p['selling_price_kurus'] as num).toInt(),
             'current_stock': (p['current_stock'] as num).toInt(),
             'pack_size': (p['pack_size'] as num?)?.toInt(),
+            'vat_rate': (p['vat_rate'] as num?)?.toInt() ?? 1,
             'is_weighted': isWeightedInt,
             'is_active': isActiveInt,
           },

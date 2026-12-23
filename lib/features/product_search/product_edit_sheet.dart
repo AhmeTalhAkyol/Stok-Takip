@@ -43,6 +43,7 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
   late final TextEditingController _name;
   late final TextEditingController _sellPrice;
   late final TextEditingController _packSize;
+  late int _vatRate;
   late bool _isWeighted;
   late bool _isActive;
 
@@ -60,6 +61,7 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
       text: p != null && p.sellingPriceKurus > 0 ? Money.format(p.sellingPriceKurus) : '',
     );
     _packSize = TextEditingController(text: p?.packSize?.toString() ?? '');
+    _vatRate = p?.vatRate ?? 1;
     _isWeighted = p?.isWeighted ?? (parsedScale != null);
     _isActive = p?.isActive ?? true;
   }
@@ -90,6 +92,7 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
         sellingPriceKurus: sellKurus,
         currentStock: widget.product?.currentStock ?? 0,
         packSize: pack,
+        vatRate: _vatRate,
         isWeighted: _isWeighted || scale != null,
         isActive: _isActive,
       ),
@@ -193,6 +196,18 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
                         ),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 10),
+                  Text('Geliş KDV oranı (varsayılan %1)', style: theme.textTheme.labelLarge),
+                  const SizedBox(height: 6),
+                  SegmentedButton<int>(
+                    segments: const [
+                      ButtonSegment(value: 0, label: Text('%0')),
+                      ButtonSegment(value: 1, label: Text('%1 (Gıda)')),
+                      ButtonSegment(value: 20, label: Text('%20 (Kozmetik)')),
+                    ],
+                    selected: {_vatRate},
+                    onSelectionChanged: (s) => setState(() => _vatRate = s.first),
                   ),
                   const SizedBox(height: 8),
                   SwitchListTile(

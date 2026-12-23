@@ -1,9 +1,12 @@
 class Product {
+  static const List<int> supportedVatRates = [0, 1, 20];
+
   final String barcode; // TEXT: baştaki sıfırlar korunur
   final String name;
   final int sellingPriceKurus; // adet ürün: ₺/adet, tartılı ürün: ₺/kg (kuruş)
   final int currentStock; // adet ürün: adet, tartılı ürün: gram
   final int? packSize;
+  final int vatRate; // KDV yüzdesi: 0, 1 (varsayılan), 10, 20
   final bool isWeighted;
   final bool isActive;
 
@@ -13,6 +16,7 @@ class Product {
     this.sellingPriceKurus = 0,
     this.currentStock = 0,
     this.packSize,
+    this.vatRate = 1,
     this.isWeighted = false,
     this.isActive = true,
   });
@@ -23,6 +27,7 @@ class Product {
         sellingPriceKurus: m['selling_price_kurus'] as int,
         currentStock: m['current_stock'] as int,
         packSize: m['pack_size'] as int?,
+        vatRate: (m['vat_rate'] as int?) ?? 1,
         isWeighted: ((m['is_weighted'] as int?) ?? 0) == 1,
         isActive: (m['is_active'] as int) == 1,
       );
@@ -33,6 +38,7 @@ class Product {
         'selling_price_kurus': sellingPriceKurus,
         'current_stock': currentStock,
         'pack_size': packSize,
+        'vat_rate': vatRate,
         'is_weighted': isWeighted ? 1 : 0,
         'is_active': isActive ? 1 : 0,
       };
