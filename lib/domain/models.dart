@@ -49,6 +49,14 @@ class Receipt {
     required this.totalAmountKurus,
   });
 
+  factory Receipt.fromMap(Map<String, Object?> m) => Receipt(
+        id: m['id'] as String,
+        supplierName: m['supplier_name'] as String,
+        receiptNo: m['receipt_no'] as String?,
+        receiptDate: DateTime.parse(m['receipt_date'] as String),
+        totalAmountKurus: m['total_amount_kurus'] as int,
+      );
+
   Map<String, Object?> toMap() => {
         'id': id,
         'supplier_name': supplierName,
@@ -75,6 +83,14 @@ class StockEntry {
 
   int get lineTotalKurus => quantity * unitPurchasePriceKurus;
 
+  factory StockEntry.fromMap(Map<String, Object?> m) => StockEntry(
+        id: m['id'] as String,
+        receiptId: m['receipt_id'] as String,
+        barcode: m['barcode'] as String,
+        quantity: m['quantity'] as int,
+        unitPurchasePriceKurus: m['unit_purchase_price_kurus'] as int,
+      );
+
   Map<String, Object?> toMap() => {
         'id': id,
         'receipt_id': receiptId,
@@ -97,4 +113,32 @@ class ProductSearchResult {
   final Product product;
   final LastPurchase? lastPurchase;
   const ProductSearchResult(this.product, this.lastPurchase);
+}
+
+/// Fiş geçmişi listesi için özet bilgi.
+class ReceiptSummary {
+  final Receipt receipt;
+  final int lineCount;
+  final int totalQuantity;
+  final int computedTotalKurus;
+
+  const ReceiptSummary({
+    required this.receipt,
+    required this.lineCount,
+    required this.totalQuantity,
+    required this.computedTotalKurus,
+  });
+
+  int get differenceKurus => receipt.totalAmountKurus - computedTotalKurus;
+}
+
+/// Fiş detayındaki tek bir alış satırı + ürün adı.
+class ReceiptEntryDetail {
+  final StockEntry entry;
+  final String productName;
+
+  const ReceiptEntryDetail({
+    required this.entry,
+    required this.productName,
+  });
 }

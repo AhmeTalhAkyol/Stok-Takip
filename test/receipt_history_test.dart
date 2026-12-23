@@ -1,0 +1,123 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:stok_takip/data/app_database.dart';
+import 'package:stok_takip/data/product_repository.dart';
+import 'package:stok_takip/data/receipt_repository.dart';
+import 'package:stok_takip/domain/models.dart';
+import 'package:stok_takip/features/receipt/receipt_history_screen.dart';
+
+void main() {
+  sqfliteFfiInit();
+  databaseFactory = databaseFactoryFfi;
+
+  late AppDatabase db;
+  late ProductRepository products;
+  late ReceiptRepository receipts;
+
+  setUp(() async {
+    db = await AppDatabase.open(path: inMemoryDatabasePath);
+    products = ProductRepository(db);
+    receipts = ReceiptRepository(db);
+    await products.insert(const Product(barcode: '0001', name: 'Süt 1L'));
+    await products.insert(const Product(barcode: '0002', name: 'Şeker 1 kg'));
+
+    await receipts.confirmReceipt(
+      Receipt(
+        id: 'r-old',
+        supplierName: 'Şahin Gıda',
+        receiptNo: 'IRS-10',
+        receiptDate: DateTime(2026, 1, 10),
+        totalAmountKurus: 30000,
+      ),
+      [
+        const StockEntry(
+          id: 'e-1',
+          receiptId: 'r-old',
+          barcode: '0001',
+          quantity: 10,
+          unitPurchasePriceKurus: 3000,
+        ),
+      ],
+    );
+
+    await receipts.confirmReceipt(
+      Receipt(
+        id: 'r-new',
+        supplierName: 'Anadolu Toptan',
+        receiptNo: 'F-99',
+        receiptDate: DateTime(2026, 2, 15),
+        totalAmountKurus: 55000, // satırlar toplamı 54000 -> +10,00 TL fark
+      ),
+      [
+        const StockEntry(
+          id: 'e-2',
+          receiptId: 'r-new',
+          barcode: '0001',
+          quantity: 12,
+          unitPurchasePriceKurus: 2500,
+        ),
+        const StockEntry(
+          id: 'e-3',
+          receiptId: 'r-new',
+          barcode: '0002',
+          quantity: 6,
+          unitPurchasePriceKurus: 4000,
+        ),
+      ],
+    );
+  });
+
+  tearDown(() => db.close());
+
+  test('fiş geçmişi tarihe göre sıralanır, özet ve Türkçe arama çalışır', () async {
+    final all = await receipts.listReceipts();
+    expect(all.length, 2);
+    expect(all.first.receipt.id, 'r-new');
+    expect(all.first.lineCount, 2);
+    expect(all.first.totalQuantity, 18);
+    expect(all.first.computedTotalKurus, 54000);
+    expect(all.first.differenceKurus, 1000);
+
+    final byTurkish = await receipts.listReceipts(query: 'sahin');
+    expect(byTurkish.map((e) => e.receipt.id), ['r-old']);
+
+    final byNo = await receipts.listReceipts(query: 'f-99');
+    expect(byNo.map((e) => e.receipt.id), ['r-new']);
+  });
+
+  test('fiş satırları ürün adıyla birlikte gelir', () async {
+    final entries = await receipts.getEntries('r-new');
+    expect(entries.length, 2);
+    expect(entries[0].productName, 'Süt 1L');
+    expect(entries[0].entry.lineTotalKurus, 30000);
+    expect(entries[1].productName, 'Şeker 1 kg');
+    expect(entries[1].entry.lineTotalKurus, 24000);
+  });
+
+  testWidgets('fiş geçmişi listesi ve detay ekranı açılır', (tester) async {
+    await tester.pumpWidget(
+      Provider<ReceiptRepository>.value(
+        value: receipts,
+        child: const MaterialApp(home: ReceiptHistoryScreen()),
+      ),
+    );
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Anadolu Toptan'), findsOneWidget);
+    expect(find.text('Şahin Gıda'), findsOneWidget);
+    expect(find.text('Fark: +10,00 ₺'), findsOneWidget);
+
+    await tester.tap(find.text('Anadolu Toptan'));
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Süt 1L'), findsOneWidget);
+    expect(find.text('Şeker 1 kg'), findsOneWidget);
+    expect(find.text('540,00 ₺'), findsOneWidget);
+    expect(find.text('550,00 ₺'), findsOneWidget);
+  });
+}

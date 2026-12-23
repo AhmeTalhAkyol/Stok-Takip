@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'product_search/product_search_screen.dart';
+import 'receipt/receipt_history_screen.dart';
 import 'receipt/receipt_start_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -12,17 +13,27 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _index = 0;
+  int _historyRefreshTick = 0;
 
   static const _destinations = [
     NavigationDestination(icon: Icon(Icons.search), label: 'Ürün Arama'),
     NavigationDestination(icon: Icon(Icons.inventory_2_outlined), label: 'Mal Kabul'),
+    NavigationDestination(icon: Icon(Icons.history), label: 'Fiş Geçmişi'),
   ];
+
+  void _selectTab(int i) {
+    setState(() {
+      _index = i;
+      if (i == 2) _historyRefreshTick++;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     final pages = [
       const ProductSearchScreen(),
       const ReceiptStartScreen(),
+      ReceiptHistoryScreen(refreshTick: _historyRefreshTick),
     ];
     final wide = MediaQuery.sizeOf(context).width >= 700;
     return Scaffold(
@@ -31,7 +42,7 @@ class _HomeScreenState extends State<HomeScreen> {
           if (wide)
             NavigationRail(
               selectedIndex: _index,
-              onDestinationSelected: (i) => setState(() => _index = i),
+              onDestinationSelected: _selectTab,
               labelType: NavigationRailLabelType.all,
               destinations: [
                 for (final d in _destinations)
@@ -45,7 +56,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ? null
           : NavigationBar(
               selectedIndex: _index,
-              onDestinationSelected: (i) => setState(() => _index = i),
+              onDestinationSelected: _selectTab,
               destinations: _destinations,
             ),
     );
