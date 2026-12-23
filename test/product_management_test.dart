@@ -97,9 +97,9 @@ void main() {
         currentStock: 8,
       );
       final p = await open(tester, product: existing, interact: () async {
-        expect(find.text('Barkod: 0001  •  Mevcut stok: 8'), findsOneWidget);
+        expect(find.text('Barkod: 0001  •  Mevcut stok: 8 ad.'), findsOneWidget);
         await tester.enterText(find.widgetWithText(TextFormField, 'Satış fiyatı'), '34,90');
-        await tester.tap(find.byType(Switch));
+        await tester.tap(find.text('Aktif ürün'));
         await tester.pump();
         await tester.tap(find.text('Değişiklikleri kaydet'));
       });

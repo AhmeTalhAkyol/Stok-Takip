@@ -7,6 +7,7 @@ import '../data/supabase_sync_service.dart';
 import 'product_search/product_search_screen.dart';
 import 'receipt/receipt_history_screen.dart';
 import 'receipt/receipt_start_screen.dart';
+import 'sales/sales_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -48,6 +49,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   static const _destinations = [
     NavigationDestination(icon: Icon(Icons.search), label: 'Ürün Arama'),
+    NavigationDestination(icon: Icon(Icons.point_of_sale), label: 'Satış'),
     NavigationDestination(icon: Icon(Icons.inventory_2_outlined), label: 'Mal Kabul'),
     NavigationDestination(icon: Icon(Icons.history), label: 'Fiş Geçmişi'),
   ];
@@ -56,7 +58,7 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {
       _index = i;
       if (i == 0) _searchRefreshTick++;
-      if (i == 2) _historyRefreshTick++;
+      if (i == 3) _historyRefreshTick++;
     });
   }
 
@@ -64,6 +66,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final pages = [
       ProductSearchScreen(refreshTick: _searchRefreshTick),
+      SalesScreen(isActive: _index == 1),
       const ReceiptStartScreen(),
       ReceiptHistoryScreen(refreshTick: _historyRefreshTick),
     ];

@@ -1,5 +1,6 @@
 import 'package:sqflite/sqflite.dart';
 
+import '../core/scale_barcode.dart';
 import '../core/text_fold.dart';
 import '../domain/models.dart';
 import 'app_database.dart';
@@ -52,6 +53,9 @@ class ProductRepository {
     int limit = 200,
   }) async {
     final q = query.trim();
+    // Terazi etiketi okutulduysa (ör. 2701402010120) 7 haneli ürün anahtarını (2701402) da ara.
+    final scale = ScaleBarcode.tryParse(q);
+    final effectiveBarcode = scale?.productKey ?? q;
     final folded = foldForSearch(q);
     final rows = await _db.query(
       'products',
@@ -59,12 +63,14 @@ class ProductRepository {
     );
     final matches = rows.map(Product.fromMap).where((p) {
       if (q.isEmpty) return true;
-      return p.barcode.contains(q) || foldForSearch(p.name).contains(folded);
+      return p.barcode.contains(q) ||
+          (scale != null && p.barcode == effectiveBarcode) ||
+          foldForSearch(p.name).contains(folded);
     }).toList()
       ..sort((a, b) {
         if (q.isNotEmpty) {
-          final ea = a.barcode == q ? 0 : 1;
-          final eb = b.barcode == q ? 0 : 1;
+          final ea = a.barcode == effectiveBarcode ? 0 : 1;
+          final eb = b.barcode == effectiveBarcode ? 0 : 1;
           if (ea != eb) return ea - eb;
         }
         if (a.isActive != b.isActive) return a.isActive ? -1 : 1;

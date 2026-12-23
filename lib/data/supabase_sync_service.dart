@@ -212,6 +212,8 @@ class SupabaseSyncService extends ChangeNotifier {
     final products = await _appDb.db.query('products');
     final receipts = await _appDb.db.query('receipts');
     final entries = await _appDb.db.query('stock_entries');
+    final sales = await _appDb.db.query('sales');
+    final saleItems = await _appDb.db.query('sale_items');
 
     if (products.isNotEmpty) {
       // ÖNEMLİ: `current_stock` gönderilmez; bulutta stok yalnızca trigger + stock_entries
@@ -223,6 +225,7 @@ class SupabaseSyncService extends ChangeNotifier {
             'name': p['name'],
             'selling_price_kurus': p['selling_price_kurus'],
             'pack_size': p['pack_size'],
+            'is_weighted': ((p['is_weighted'] as int?) ?? 0) == 1,
             'is_active': (p['is_active'] as int) == 1,
           },
       ];
@@ -255,6 +258,38 @@ class SupabaseSyncService extends ChangeNotifier {
       );
     }
 
+    if (sales.isNotEmpty) {
+      await _postRows(
+        config,
+        'sales',
+        'id',
+        sales,
+        resolution: 'ignore-duplicates',
+      );
+    }
+
+    if (saleItems.isNotEmpty) {
+      final body = [
+        for (final si in saleItems)
+          {
+            'id': si['id'],
+            'sale_id': si['sale_id'],
+            'barcode': si['barcode'],
+            'quantity': si['quantity'],
+            'is_weighted': ((si['is_weighted'] as int?) ?? 0) == 1,
+            'unit_price_kurus': si['unit_price_kurus'],
+            'line_total_kurus': si['line_total_kurus'],
+          },
+      ];
+      await _postRows(
+        config,
+        'sale_items',
+        'id',
+        body,
+        resolution: 'ignore-duplicates',
+      );
+    }
+
     return (products.length, receipts.length, entries.length);
   }
 
@@ -279,7 +314,7 @@ class SupabaseSyncService extends ChangeNotifier {
   Future<(int, int, int)> _pull(SupabaseConfig config) async {
     final products = await _fetchTable(
       config,
-      'products?select=barcode,name,selling_price_kurus,current_stock,pack_size,is_active',
+      'products?select=barcode,name,selling_price_kurus,current_stock,pack_size,is_weighted,is_active',
     );
     final receipts = await _fetchTable(
       config,
@@ -289,12 +324,23 @@ class SupabaseSyncService extends ChangeNotifier {
       config,
       'stock_entries?select=id,receipt_id,barcode,quantity,unit_purchase_price_kurus',
     );
+    final sales = await _fetchTableOptional(
+      config,
+      'sales?select=id,sale_date,payment_method,subtotal_kurus,final_total_kurus,price_adjustment_kurus',
+    );
+    final saleItems = await _fetchTableOptional(
+      config,
+      'sale_items?select=id,sale_id,barcode,quantity,is_weighted,unit_price_kurus,line_total_kurus',
+    );
 
     await _appDb.db.transaction((txn) async {
       for (final p in products) {
         final isActiveRaw = p['is_active'];
         final isActiveInt =
             isActiveRaw is bool ? (isActiveRaw ? 1 : 0) : (isActiveRaw as int? ?? 1);
+        final isWeightedRaw = p['is_weighted'];
+        final isWeightedInt =
+            isWeightedRaw is bool ? (isWeightedRaw ? 1 : 0) : (isWeightedRaw as int? ?? 0);
         await txn.insert(
           'products',
           {
@@ -303,6 +349,7 @@ class SupabaseSyncService extends ChangeNotifier {
             'selling_price_kurus': (p['selling_price_kurus'] as num).toInt(),
             'current_stock': (p['current_stock'] as num).toInt(),
             'pack_size': (p['pack_size'] as num?)?.toInt(),
+            'is_weighted': isWeightedInt,
             'is_active': isActiveInt,
           },
           conflictAlgorithm: ConflictAlgorithm.replace,
@@ -336,9 +383,52 @@ class SupabaseSyncService extends ChangeNotifier {
           conflictAlgorithm: ConflictAlgorithm.ignore,
         );
       }
+
+      for (final s in sales) {
+        await txn.insert(
+          'sales',
+          {
+            'id': s['id'] as String,
+            'sale_date': s['sale_date'] as String,
+            'payment_method': s['payment_method'] as String,
+            'subtotal_kurus': (s['subtotal_kurus'] as num).toInt(),
+            'final_total_kurus': (s['final_total_kurus'] as num).toInt(),
+            'price_adjustment_kurus': (s['price_adjustment_kurus'] as num).toInt(),
+          },
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
+
+      for (final si in saleItems) {
+        final isWeightedRaw = si['is_weighted'];
+        final isWeightedInt =
+            isWeightedRaw is bool ? (isWeightedRaw ? 1 : 0) : (isWeightedRaw as int? ?? 0);
+        await txn.insert(
+          'sale_items',
+          {
+            'id': si['id'] as String,
+            'sale_id': si['sale_id'] as String,
+            'barcode': si['barcode'] as String,
+            'quantity': (si['quantity'] as num).toInt(),
+            'is_weighted': isWeightedInt,
+            'unit_price_kurus': (si['unit_price_kurus'] as num).toInt(),
+            'line_total_kurus': (si['line_total_kurus'] as num).toInt(),
+          },
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
     });
 
     return (products.length, receipts.length, entries.length);
+  }
+
+  Future<List<Map<String, dynamic>>> _fetchTableOptional(
+      SupabaseConfig config, String query) async {
+    try {
+      return await _fetchTable(config, query);
+    } catch (_) {
+      return const [];
+    }
   }
 
   Future<List<Map<String, dynamic>>> _fetchTable(SupabaseConfig config, String query) async {

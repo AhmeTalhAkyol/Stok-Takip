@@ -1,0 +1,207 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../core/money.dart';
+import '../../domain/models.dart';
+import 'sale_cart.dart';
+
+class SaleCheckoutResult {
+  const SaleCheckoutResult({
+    required this.paymentMethod,
+    required this.finalTotalKurus,
+  });
+
+  final PaymentMethod paymentMethod;
+  final int finalTotalKurus;
+}
+
+/// Satış onay pop-up'ı: ürün sayısı, toplam, yuvarlama / son fiyat değiştirme ve
+/// Nakit / Kredi Kartı seçimi.
+Future<SaleCheckoutResult?> showSaleCheckoutDialog(
+  BuildContext context, {
+  required SaleCart cart,
+}) {
+  return showDialog<SaleCheckoutResult>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => SaleCheckoutDialog(cart: cart),
+  );
+}
+
+class SaleCheckoutDialog extends StatefulWidget {
+  const SaleCheckoutDialog({super.key, required this.cart});
+  final SaleCart cart;
+
+  @override
+  State<SaleCheckoutDialog> createState() => _SaleCheckoutDialogState();
+}
+
+class _SaleCheckoutDialogState extends State<SaleCheckoutDialog> {
+  late final TextEditingController _finalPrice;
+  PaymentMethod _payment = PaymentMethod.cash;
+
+  int get _subtotal => widget.cart.subtotalKurus;
+  int? get _parsedFinal => Money.parseToKurus(_finalPrice.text);
+
+  @override
+  void initState() {
+    super.initState();
+    _finalPrice = TextEditingController(text: Money.format(_subtotal));
+    _finalPrice.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _finalPrice.dispose();
+    super.dispose();
+  }
+
+  void _setFinalKurus(int kurus) {
+    final safe = kurus < 0 ? 0 : kurus;
+    _finalPrice.text = Money.format(safe);
+    _finalPrice.selection = TextSelection.collapsed(offset: _finalPrice.text.length);
+  }
+
+  /// Aşağı yuvarlama: [stepKurus] ör. 100 (1 ₺), 500 (5 ₺), 1000 (10 ₺).
+  void _roundDownTo(int stepKurus) {
+    final current = _parsedFinal ?? _subtotal;
+    final rounded = (current ~/ stepKurus) * stepKurus;
+    _setFinalKurus(rounded);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final finalKurus = _parsedFinal;
+    final diff = finalKurus == null ? null : finalKurus - _subtotal;
+
+    return AlertDialog(
+      title: const Text('Satışı Onayla'),
+      content: SingleChildScrollView(
+        child: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Expanded(child: Text('Ürün sayısı')),
+                  Text(
+                    '${widget.cart.totalPackageCount} ürün (${widget.cart.lineCount} kalem)',
+                    style: theme.textTheme.titleSmall,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  const Expanded(child: Text('Liste toplamı')),
+                  Text(
+                    Money.format(_subtotal, withSymbol: true),
+                    style: theme.textTheme.titleMedium,
+                  ),
+                ],
+              ),
+              const Divider(height: 20),
+              Text('Ödeme yöntemi', style: theme.textTheme.labelLarge),
+              const SizedBox(height: 6),
+              SegmentedButton<PaymentMethod>(
+                segments: const [
+                  ButtonSegment(
+                    value: PaymentMethod.cash,
+                    label: Text('Nakit'),
+                    icon: Icon(Icons.payments_outlined),
+                  ),
+                  ButtonSegment(
+                    value: PaymentMethod.card,
+                    label: Text('Kredi Kartı'),
+                    icon: Icon(Icons.credit_card),
+                  ),
+                ],
+                selected: {_payment},
+                onSelectionChanged: (s) => setState(() => _payment = s.first),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: _finalPrice,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+                onTap: () => _finalPrice.selection =
+                    TextSelection(baseOffset: 0, extentOffset: _finalPrice.text.length),
+                style: theme.textTheme.headlineSmall,
+                decoration: const InputDecoration(
+                  labelText: 'Son fiyat (tahsil edilecek)',
+                  suffixText: '₺',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  ActionChip(
+                    label: const Text('1 ₺ yuvarla'),
+                    onPressed: () => _roundDownTo(100),
+                  ),
+                  ActionChip(
+                    label: const Text('5 ₺ yuvarla'),
+                    onPressed: () => _roundDownTo(500),
+                  ),
+                  ActionChip(
+                    label: const Text('10 ₺ yuvarla'),
+                    onPressed: () => _roundDownTo(1000),
+                  ),
+                  if (diff != 0)
+                    ActionChip(
+                      label: const Text('Orijinal'),
+                      onPressed: () => _setFinalKurus(_subtotal),
+                    ),
+                ],
+              ),
+              if (diff != null && diff != 0) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.tertiaryContainer,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    'Fiyat değişikliği: ${diff > 0 ? '+' : ''}${Money.format(diff, withSymbol: true)} '
+                    '(gün sonu raporuna kaydedilir)',
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Vazgeç'),
+        ),
+        FilledButton.icon(
+          onPressed: finalKurus == null || finalKurus < 0
+              ? null
+              : () => Navigator.pop(
+                    context,
+                    SaleCheckoutResult(
+                      paymentMethod: _payment,
+                      finalTotalKurus: finalKurus,
+                    ),
+                  ),
+          icon: const Icon(Icons.check),
+          label: Text(
+            finalKurus == null
+                ? 'Onayla'
+                : 'Onayla (${Money.format(finalKurus, withSymbol: true)})',
+          ),
+        ),
+      ],
+    );
+  }
+}

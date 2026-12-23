@@ -1,0 +1,448 @@
+import 'package:flutter/material.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/money.dart';
+import '../../core/scale_barcode.dart';
+import '../../data/product_repository.dart';
+import '../../data/sale_repository.dart';
+import '../../data/supabase_sync_service.dart';
+import '../product_search/product_edit_sheet.dart';
+import 'sale_cart.dart';
+import 'sale_checkout_dialog.dart';
+import 'sales_report_screen.dart';
+
+/// Ayrı Satış sekmesi: arka arkaya seri barkod okutma (kamera + Bluetooth HID),
+/// terazi etiketinden otomatik gramaj çözme, onay pop-up'ı ile stok düşme ve
+/// Supabase'e anında senkronizasyon.
+class SalesScreen extends StatefulWidget {
+  const SalesScreen({super.key, required this.isActive});
+
+  /// Yalnızca Satış sekmesi açıkken kamerayı aktif tutar (Mal Kabul ile çakışmasın).
+  final bool isActive;
+
+  @override
+  State<SalesScreen> createState() => _SalesScreenState();
+}
+
+class _SalesScreenState extends State<SalesScreen> {
+  final _scanner = MobileScannerController(
+    autoStart: false,
+    detectionSpeed: DetectionSpeed.noDuplicates,
+    formats: const [
+      BarcodeFormat.ean13,
+      BarcodeFormat.ean8,
+      BarcodeFormat.upcA,
+      BarcodeFormat.upcE,
+      BarcodeFormat.code128,
+      BarcodeFormat.code39,
+      BarcodeFormat.itf2of5,
+      BarcodeFormat.qrCode,
+    ],
+  );
+  final _cart = SaleCart();
+  final _manualController = TextEditingController();
+  final _manualFocus = FocusNode();
+
+  bool _busy = false;
+  String? _lastCode;
+  DateTime _lastScanAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.isActive) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scanner.start());
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant SalesScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isActive != widget.isActive) {
+      if (widget.isActive) {
+        _scanner.start();
+      } else {
+        _scanner.stop();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _scanner.dispose();
+    _cart.dispose();
+    _manualController.dispose();
+    _manualFocus.dispose();
+    super.dispose();
+  }
+
+  void _onDetect(BarcodeCapture capture) {
+    final code = capture.barcodes
+        .map((b) => b.rawValue)
+        .firstWhere((v) => v != null && v.trim().isNotEmpty, orElse: () => null);
+    if (code == null || _busy) return;
+    final trimmed = code.trim();
+    if (trimmed == _lastCode &&
+        DateTime.now().difference(_lastScanAt) < const Duration(milliseconds: 1500)) {
+      return;
+    }
+    _lastCode = trimmed;
+    _lastScanAt = DateTime.now();
+    _addBarcode(trimmed);
+  }
+
+  void _onManualSubmit(String value) {
+    final code = value.trim();
+    _manualController.clear();
+    if (code.isEmpty || _busy) return;
+    _addBarcode(code).then((_) {
+      if (mounted) _manualFocus.requestFocus();
+    });
+  }
+
+  Future<void> _addBarcode(String rawCode) async {
+    final repo = context.read<ProductRepository>();
+    final messenger = ScaffoldMessenger.of(context);
+    final scale = ScaleBarcode.tryParse(rawCode);
+    final lookupBarcode = scale?.productKey ?? rawCode;
+
+    final product = await repo.getByBarcode(lookupBarcode);
+    if (!mounted) return;
+
+    if (product == null) {
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Ürün bulunamadı: $lookupBarcode'),
+          action: SnackBarAction(
+            label: 'Hızlı Ekle',
+            onPressed: () => _quickCreateAndAdd(rawCode),
+          ),
+        ),
+      );
+      return;
+    }
+
+    if (scale != null) {
+      if (scale.weightGrams <= 0) {
+        messenger.showSnackBar(const SnackBar(content: Text('Etikette geçerli ağırlık yok.')));
+        return;
+      }
+      _cart.addWeightedProduct(product, scale.weightGrams);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(
+          duration: const Duration(milliseconds: 900),
+          content: Text(
+            '${product.name} • ${ScaleBarcode.formatQuantity(scale.weightGrams, isWeighted: true)} eklendi',
+          ),
+        ),
+      );
+    } else if (product.isWeighted) {
+      // Kiloluk ürünün ana barkodu elle okutulduysa gramaj sorulabilir.
+      await _promptWeightAndAdd(product);
+    } else {
+      _cart.addUnitProduct(product);
+    }
+  }
+
+  Future<void> _quickCreateAndAdd(String rawCode) async {
+    _busy = true;
+    final repo = context.read<ProductRepository>();
+    final messenger = ScaffoldMessenger.of(context);
+    await _scanner.pause();
+    try {
+      if (!mounted) return;
+      final created = await showProductEditSheet(context, initialBarcode: rawCode);
+      if (created == null) return;
+      await repo.insert(created);
+      if (!mounted) return;
+      final scale = ScaleBarcode.tryParse(rawCode);
+      if (scale != null && scale.weightGrams > 0) {
+        _cart.addWeightedProduct(created, scale.weightGrams);
+      } else if (!created.isWeighted) {
+        _cart.addUnitProduct(created);
+      }
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Ürün eklenemedi: $e')));
+    } finally {
+      _busy = false;
+      if (mounted && widget.isActive) await _scanner.start();
+    }
+  }
+
+  Future<void> _promptWeightAndAdd(dynamic product) async {
+    _busy = true;
+    await _scanner.pause();
+    final ctrl = TextEditingController();
+    try {
+      if (!mounted) return;
+      final grams = await showDialog<int>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(product.name as String),
+          content: TextField(
+            controller: ctrl,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(
+              labelText: 'Ağırlık (kg)',
+              hintText: 'ör. 1,250',
+              suffixText: 'kg',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Vazgeç')),
+            FilledButton(
+              onPressed: () {
+                final g = ScaleBarcode.parseKgToGrams(ctrl.text);
+                if (g != null && g > 0) Navigator.pop(ctx, g);
+              },
+              child: const Text('Ekle'),
+            ),
+          ],
+        ),
+      );
+      if (grams != null && grams > 0) {
+        _cart.addWeightedProduct(product, grams);
+      }
+    } finally {
+      ctrl.dispose();
+      _busy = false;
+      if (mounted && widget.isActive) await _scanner.start();
+    }
+  }
+
+  Future<void> _checkout() async {
+    if (_cart.isEmpty || _busy) return;
+    _busy = true;
+    final salesRepo = context.read<SaleRepository>();
+    final sync = context.read<SupabaseSyncService>();
+    final messenger = ScaffoldMessenger.of(context);
+    await _scanner.pause();
+    try {
+      if (!mounted) return;
+      final res = await showSaleCheckoutDialog(context, cart: _cart);
+      if (res == null) return;
+
+      final (sale, items) = _cart.toRecords(
+        paymentMethod: res.paymentMethod,
+        finalTotalKurus: res.finalTotalKurus,
+      );
+      await salesRepo.recordSale(sale, items);
+      _cart.clear();
+
+      // Supabase yapılandırıldıysa stok düşüşünü hemen buluta gönder.
+      final syncResult = await sync.tryAutoSync();
+      final syncNote = syncResult != null ? ' • Supabase güncellendi' : '';
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Satış tamamlandı: ${Money.format(sale.finalTotalKurus, withSymbol: true)} '
+            '(${sale.paymentMethod.label})$syncNote',
+          ),
+        ),
+      );
+    } catch (e) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Satış kaydedilemedi: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } finally {
+      _busy = false;
+      if (mounted && widget.isActive) await _scanner.start();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = MediaQuery.sizeOf(context).width >= 700;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Satış'),
+        actions: [
+          IconButton(
+            tooltip: 'Fener',
+            icon: const Icon(Icons.flashlight_on_outlined),
+            onPressed: () => _scanner.toggleTorch(),
+          ),
+          IconButton(
+            tooltip: 'Satış & Gün Sonu Raporu',
+            icon: const Icon(Icons.bar_chart),
+            onPressed: () async {
+              await _scanner.pause();
+              if (!context.mounted) return;
+              await Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const SalesReportScreen()),
+              );
+              if (mounted && widget.isActive) await _scanner.start();
+            },
+          ),
+          ListenableBuilder(
+            listenable: _cart,
+            builder: (_, _) => _cart.isEmpty
+                ? const SizedBox.shrink()
+                : IconButton(
+                    tooltip: 'Sepeti temizle',
+                    icon: const Icon(Icons.delete_sweep_outlined),
+                    onPressed: () => _cart.clear(),
+                  ),
+          ),
+        ],
+      ),
+      body: wide
+          ? Row(children: [
+              Expanded(child: _buildScannerArea()),
+              const VerticalDivider(width: 1),
+              Expanded(child: _buildCartArea()),
+            ])
+          : Column(children: [
+              Expanded(flex: 4, child: _buildScannerArea()),
+              Expanded(flex: 5, child: _buildCartArea()),
+            ]),
+    );
+  }
+
+  Widget _buildScannerArea() {
+    return Column(
+      children: [
+        Expanded(
+          child: ClipRect(
+            child: MobileScanner(
+              controller: _scanner,
+              onDetect: _onDetect,
+              errorBuilder: (context, error) => Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(
+                    error.errorCode == MobileScannerErrorCode.permissionDenied
+                        ? 'Kamera izni verilmedi. Barkodu aşağıdan elle veya Bluetooth okuyucuyla okutabilirsiniz.'
+                        : 'Kamera açılamadı: ${error.errorCode.name}',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.all(8),
+          child: TextField(
+            controller: _manualController,
+            focusNode: _manualFocus,
+            textInputAction: TextInputAction.done,
+            onSubmitted: _onManualSubmit,
+            decoration: const InputDecoration(
+              isDense: true,
+              hintText: 'Barkod / terazi etiketi okut',
+              prefixIcon: Icon(Icons.qr_code_scanner),
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCartArea() {
+    return ListenableBuilder(
+      listenable: _cart,
+      builder: (context, _) {
+        final theme = Theme.of(context);
+        final lines = _cart.lines;
+        return Column(
+          children: [
+            Expanded(
+              child: lines.isEmpty
+                  ? const Center(child: Text('Sepet boş. Ürün veya terazi etiketi okutun.'))
+                  : ListView.separated(
+                      itemCount: lines.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (_, i) {
+                        final l = lines[lines.length - 1 - i]; // en yeni üstte
+                        return Dismissible(
+                          key: ValueKey(l.lineId),
+                          direction: DismissDirection.endToStart,
+                          background: Container(
+                            color: theme.colorScheme.errorContainer,
+                            alignment: Alignment.centerRight,
+                            padding: const EdgeInsets.only(right: 16),
+                            child: const Icon(Icons.delete_outline),
+                          ),
+                          onDismissed: (_) => _cart.removeLine(l.lineId),
+                          child: ListTile(
+                            dense: true,
+                            title: Text(l.productName),
+                            subtitle: Text(
+                              '${ScaleBarcode.formatQuantity(l.quantity, isWeighted: l.isWeighted)} × '
+                              '${Money.format(l.unitPriceKurus)}${l.isWeighted ? ' ₺/kg' : ' ₺'}',
+                            ),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (!l.isWeighted) ...[
+                                  IconButton(
+                                    icon: const Icon(Icons.remove_circle_outline, size: 20),
+                                    onPressed: () => _cart.decrementUnit(l.lineId),
+                                    visualDensity: VisualDensity.compact,
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.add_circle_outline, size: 20),
+                                    onPressed: () => _cart.incrementUnit(l.lineId),
+                                    visualDensity: VisualDensity.compact,
+                                  ),
+                                ],
+                                Text(
+                                  Money.format(l.lineTotalKurus, withSymbol: true),
+                                  style: theme.textTheme.titleSmall,
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+            Material(
+              color: theme.colorScheme.surfaceContainerHigh,
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${_cart.totalPackageCount} ürün • ${_cart.lineCount} kalem',
+                              style: theme.textTheme.labelMedium,
+                            ),
+                            Text(
+                              'Toplam: ${Money.format(_cart.subtotalKurus, withSymbol: true)}',
+                              style: theme.textTheme.titleLarge,
+                            ),
+                          ],
+                        ),
+                      ),
+                      FilledButton.icon(
+                        onPressed: lines.isEmpty || _busy ? null : _checkout,
+                        icon: const Icon(Icons.point_of_sale),
+                        label: const Text('Satışı Onayla'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}

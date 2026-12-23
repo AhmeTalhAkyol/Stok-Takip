@@ -1,0 +1,145 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:stok_takip/core/scale_barcode.dart';
+import 'package:stok_takip/data/app_database.dart';
+import 'package:stok_takip/data/product_repository.dart';
+import 'package:stok_takip/data/sale_repository.dart';
+import 'package:stok_takip/domain/models.dart';
+import 'package:stok_takip/features/sales/sale_cart.dart';
+import 'package:stok_takip/features/sales/sale_checkout_dialog.dart';
+
+void main() {
+  sqfliteFfiInit();
+  databaseFactory = databaseFactoryFfi;
+
+  group('SaleRepository & Rapor', () {
+    late AppDatabase db;
+    late ProductRepository products;
+    late SaleRepository sales;
+
+    setUp(() async {
+      db = await AppDatabase.open(path: inMemoryDatabasePath);
+      products = ProductRepository(db);
+      sales = SaleRepository(db);
+      await products.insert(const Product(
+        barcode: '2701402',
+        name: 'Biber Salçası Tatlı',
+        sellingPriceKurus: 15000, // 150,00 TL/kg
+        currentStock: 5000, // 5,000 kg
+        isWeighted: true,
+      ));
+      await products.insert(const Product(
+        barcode: '8690000000012',
+        name: 'Süt 1L',
+        sellingPriceKurus: 3250,
+        currentStock: 20,
+      ));
+    });
+
+    tearDown(() => db.close());
+
+    test('satış stoktan gram ve adet olarak düşer, gün sonu/haftalık rapor doğru toplanır', () async {
+      final salca = (await products.getByBarcode('2701402'))!;
+      final sut = (await products.getByBarcode('8690000000012'))!;
+
+      // 1. Satış (Nakit): 1,012 kg salça (151,80 TL) -> 150,00 TL'ye yuvarlandı (-1,80 TL)
+      final cart1 = SaleCart();
+      final scale = ScaleBarcode.tryParse('2701402010120')!;
+      cart1.addWeightedProduct(salca, scale.weightGrams);
+      expect(cart1.subtotalKurus, 15180);
+
+      final (sale1, items1) = cart1.toRecords(
+        paymentMethod: PaymentMethod.cash,
+        finalTotalKurus: 15000,
+        now: DateTime(2026, 12, 23, 10, 0),
+      );
+      expect(sale1.priceAdjustmentKurus, -180);
+      await sales.recordSale(sale1, items1);
+
+      // 2. Satış (Kredi Kartı): 0,500 kg salça (75,00 TL) + 2 adet süt (65,00 TL) = 140,00 TL
+      final cart2 = SaleCart();
+      cart2.addWeightedProduct(salca, 500);
+      cart2.addUnitProduct(sut);
+      cart2.addUnitProduct(sut);
+      expect(cart2.subtotalKurus, 14000);
+      expect(cart2.totalPackageCount, 3);
+
+      final (sale2, items2) = cart2.toRecords(
+        paymentMethod: PaymentMethod.card,
+        finalTotalKurus: 14000,
+        now: DateTime(2026, 12, 23, 14, 30),
+      );
+      await sales.recordSale(sale2, items2);
+
+      // Stok kontrolü: salça 5000 - 1012 - 500 = 3488 g, süt 20 - 2 = 18 ad.
+      expect((await products.getByBarcode('2701402'))!.currentStock, 3488);
+      expect((await products.getByBarcode('8690000000012'))!.currentStock, 18);
+
+      // Gün sonu raporu
+      final report = await sales.getReport(
+        from: DateTime(2026, 12, 23),
+        to: DateTime(2026, 12, 24),
+      );
+      expect(report.saleCount, 2);
+      expect(report.subtotalKurus, 29180);
+      expect(report.finalTotalKurus, 29000);
+      expect(report.totalAdjustmentKurus, -180);
+      expect(report.adjustedSaleCount, 1);
+      expect(report.cashTotalKurus, 15000);
+      expect(report.cardTotalKurus, 14000);
+
+      final salcaRow = report.byProduct.firstWhere((e) => e.barcode == '2701402');
+      expect(salcaRow.totalQuantity, 1512); // 1,512 kg
+      expect(ScaleBarcode.formatQuantity(salcaRow.totalQuantity, isWeighted: true), '1,512 kg');
+
+      final sutRow = report.byProduct.firstWhere((e) => e.barcode == '8690000000012');
+      expect(sutRow.totalQuantity, 2);
+    });
+  });
+
+  testWidgets('onay pop-up: ürün sayısı, yuvarlama, fiyat değişikliği ve Kredi Kartı seçimi',
+      (tester) async {
+    const salca = Product(
+      barcode: '2701402',
+      name: 'Biber Salçası Tatlı',
+      sellingPriceKurus: 15000,
+      isWeighted: true,
+    );
+    final cart = SaleCart()..addWeightedProduct(salca, 1012); // 151,80 TL
+
+    SaleCheckoutResult? result;
+    await tester.binding.setSurfaceSize(const Size(800, 1400));
+    await tester.pumpWidget(MaterialApp(
+      home: Builder(
+        builder: (context) => Scaffold(
+          body: ElevatedButton(
+            onPressed: () async => result = await showSaleCheckoutDialog(context, cart: cart),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    ));
+
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('1 ürün (1 kalem)'), findsOneWidget);
+    expect(find.text('151,80 ₺'), findsOneWidget);
+
+    // 5 ₺ aşağı yuvarla -> 150,00 ₺ (-1,80 ₺ fark)
+    await tester.tap(find.text('5 ₺ yuvarla'));
+    await tester.pump();
+    expect(find.textContaining('-1,80 ₺'), findsOneWidget);
+
+    // Kredi Kartı seç ve onayla
+    await tester.tap(find.text('Kredi Kartı'));
+    await tester.pump();
+    await tester.tap(find.textContaining('Onayla (150,00'));
+    await tester.pumpAndSettle();
+
+    expect(result, isNotNull);
+    expect(result!.paymentMethod, PaymentMethod.card);
+    expect(result!.finalTotalKurus, 15000);
+  });
+}

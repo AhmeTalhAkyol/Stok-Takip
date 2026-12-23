@@ -1,9 +1,10 @@
 class Product {
   final String barcode; // TEXT: baştaki sıfırlar korunur
   final String name;
-  final int sellingPriceKurus;
-  final int currentStock;
+  final int sellingPriceKurus; // adet ürün: ₺/adet, tartılı ürün: ₺/kg (kuruş)
+  final int currentStock; // adet ürün: adet, tartılı ürün: gram
   final int? packSize;
+  final bool isWeighted;
   final bool isActive;
 
   const Product({
@@ -12,6 +13,7 @@ class Product {
     this.sellingPriceKurus = 0,
     this.currentStock = 0,
     this.packSize,
+    this.isWeighted = false,
     this.isActive = true,
   });
 
@@ -21,6 +23,7 @@ class Product {
         sellingPriceKurus: m['selling_price_kurus'] as int,
         currentStock: m['current_stock'] as int,
         packSize: m['pack_size'] as int?,
+        isWeighted: ((m['is_weighted'] as int?) ?? 0) == 1,
         isActive: (m['is_active'] as int) == 1,
       );
 
@@ -30,6 +33,7 @@ class Product {
         'selling_price_kurus': sellingPriceKurus,
         'current_stock': currentStock,
         'pack_size': packSize,
+        'is_weighted': isWeighted ? 1 : 0,
         'is_active': isActive ? 1 : 0,
       };
 }
@@ -140,5 +144,131 @@ class ReceiptEntryDetail {
   const ReceiptEntryDetail({
     required this.entry,
     required this.productName,
+  });
+}
+
+enum PaymentMethod {
+  cash('cash', 'Nakit'),
+  card('card', 'Kredi Kartı');
+
+  const PaymentMethod(this.dbValue, this.label);
+  final String dbValue;
+  final String label;
+
+  static PaymentMethod fromDb(String v) =>
+      v == 'card' ? PaymentMethod.card : PaymentMethod.cash;
+}
+
+class Sale {
+  final String id; // UUID
+  final DateTime saleDate;
+  final PaymentMethod paymentMethod;
+  final int subtotalKurus;
+  final int finalTotalKurus;
+  final int priceAdjustmentKurus; // finalTotalKurus - subtotalKurus
+
+  const Sale({
+    required this.id,
+    required this.saleDate,
+    required this.paymentMethod,
+    required this.subtotalKurus,
+    required this.finalTotalKurus,
+    required this.priceAdjustmentKurus,
+  });
+
+  factory Sale.fromMap(Map<String, Object?> m) => Sale(
+        id: m['id'] as String,
+        saleDate: DateTime.parse(m['sale_date'] as String),
+        paymentMethod: PaymentMethod.fromDb(m['payment_method'] as String),
+        subtotalKurus: m['subtotal_kurus'] as int,
+        finalTotalKurus: m['final_total_kurus'] as int,
+        priceAdjustmentKurus: m['price_adjustment_kurus'] as int,
+      );
+
+  Map<String, Object?> toMap() => {
+        'id': id,
+        'sale_date': saleDate.toIso8601String(),
+        'payment_method': paymentMethod.dbValue,
+        'subtotal_kurus': subtotalKurus,
+        'final_total_kurus': finalTotalKurus,
+        'price_adjustment_kurus': priceAdjustmentKurus,
+      };
+}
+
+class SaleItem {
+  final String id; // UUID
+  final String saleId;
+  final String barcode;
+  final int quantity; // adet veya gram
+  final bool isWeighted;
+  final int unitPriceKurus; // adet fiyatı veya kg fiyatı (kuruş)
+  final int lineTotalKurus;
+
+  const SaleItem({
+    required this.id,
+    required this.saleId,
+    required this.barcode,
+    required this.quantity,
+    required this.isWeighted,
+    required this.unitPriceKurus,
+    required this.lineTotalKurus,
+  });
+
+  factory SaleItem.fromMap(Map<String, Object?> m) => SaleItem(
+        id: m['id'] as String,
+        saleId: m['sale_id'] as String,
+        barcode: m['barcode'] as String,
+        quantity: m['quantity'] as int,
+        isWeighted: ((m['is_weighted'] as int?) ?? 0) == 1,
+        unitPriceKurus: m['unit_price_kurus'] as int,
+        lineTotalKurus: m['line_total_kurus'] as int,
+      );
+
+  Map<String, Object?> toMap() => {
+        'id': id,
+        'sale_id': saleId,
+        'barcode': barcode,
+        'quantity': quantity,
+        'is_weighted': isWeighted ? 1 : 0,
+        'unit_price_kurus': unitPriceKurus,
+        'line_total_kurus': lineTotalKurus,
+      };
+}
+
+class ProductSalesSummary {
+  final String barcode;
+  final String productName;
+  final bool isWeighted;
+  final int totalQuantity; // adet veya gram
+  final int totalRevenueKurus;
+
+  const ProductSalesSummary({
+    required this.barcode,
+    required this.productName,
+    required this.isWeighted,
+    required this.totalQuantity,
+    required this.totalRevenueKurus,
+  });
+}
+
+class SalesReportSummary {
+  final int saleCount;
+  final int subtotalKurus;
+  final int finalTotalKurus;
+  final int totalAdjustmentKurus;
+  final int adjustedSaleCount;
+  final int cashTotalKurus;
+  final int cardTotalKurus;
+  final List<ProductSalesSummary> byProduct;
+
+  const SalesReportSummary({
+    required this.saleCount,
+    required this.subtotalKurus,
+    required this.finalTotalKurus,
+    required this.totalAdjustmentKurus,
+    required this.adjustedSaleCount,
+    required this.cashTotalKurus,
+    required this.cardTotalKurus,
+    required this.byProduct,
   });
 }

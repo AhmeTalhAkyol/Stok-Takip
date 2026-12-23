@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/money.dart';
+import '../../core/scale_barcode.dart';
 import '../../domain/models.dart';
 
 /// Yeni ürün ekleme veya mevcut ürünü düzenleme/pasife alma paneli.
@@ -42,6 +43,7 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
   late final TextEditingController _name;
   late final TextEditingController _sellPrice;
   late final TextEditingController _packSize;
+  late bool _isWeighted;
   late bool _isActive;
 
   bool get _isEdit => widget.product != null;
@@ -50,12 +52,15 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
   void initState() {
     super.initState();
     final p = widget.product;
-    _barcode = TextEditingController(text: p?.barcode ?? widget.initialBarcode ?? '');
+    final initialRaw = p?.barcode ?? widget.initialBarcode ?? '';
+    final parsedScale = p == null ? ScaleBarcode.tryParse(initialRaw) : null;
+    _barcode = TextEditingController(text: parsedScale?.productKey ?? initialRaw);
     _name = TextEditingController(text: p?.name ?? '');
     _sellPrice = TextEditingController(
       text: p != null && p.sellingPriceKurus > 0 ? Money.format(p.sellingPriceKurus) : '',
     );
     _packSize = TextEditingController(text: p?.packSize?.toString() ?? '');
+    _isWeighted = p?.isWeighted ?? (parsedScale != null);
     _isActive = p?.isActive ?? true;
   }
 
@@ -74,14 +79,18 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
     final pack = packText.isEmpty ? null : int.tryParse(packText);
     final sellText = _sellPrice.text.trim();
     final sellKurus = sellText.isEmpty ? 0 : Money.parseToKurus(sellText)!;
+    final rawBarcode = _isEdit ? widget.product!.barcode : _barcode.text.trim();
+    // Yeni üründe 13 haneli terazi etiketi girildiyse 7 haneli ürün anahtarını sakla.
+    final scale = _isEdit ? null : ScaleBarcode.tryParse(rawBarcode);
     Navigator.pop(
       context,
       Product(
-        barcode: _isEdit ? widget.product!.barcode : _barcode.text.trim(),
+        barcode: scale?.productKey ?? rawBarcode,
         name: _name.text.trim(),
         sellingPriceKurus: sellKurus,
         currentStock: widget.product?.currentStock ?? 0,
         packSize: pack,
+        isWeighted: _isWeighted || scale != null,
         isActive: _isActive,
       ),
     );
@@ -109,7 +118,8 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
                   if (_isEdit) ...[
                     const SizedBox(height: 4),
                     Text(
-                      'Barkod: ${p!.barcode}  •  Mevcut stok: ${p.currentStock}',
+                      'Barkod: ${p!.barcode}  •  Mevcut stok: '
+                      '${ScaleBarcode.formatQuantity(p.currentStock, isWeighted: p.isWeighted)}',
                       style: theme.textTheme.bodySmall,
                     ),
                   ],
@@ -150,10 +160,10 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
                           keyboardType: const TextInputType.numberWithOptions(decimal: true),
                           inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
                           textInputAction: TextInputAction.next,
-                          decoration: const InputDecoration(
-                            labelText: 'Satış fiyatı',
-                            suffixText: '₺',
-                            border: OutlineInputBorder(),
+                          decoration: InputDecoration(
+                            labelText: _isWeighted ? 'Satış fiyatı (₺/kg)' : 'Satış fiyatı',
+                            suffixText: _isWeighted ? '₺/kg' : '₺',
+                            border: const OutlineInputBorder(),
                           ),
                           validator: (v) => (v != null &&
                                   v.trim().isNotEmpty &&
@@ -184,8 +194,15 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
                       ),
                     ],
                   ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Kiloluk / tartılı ürün (terazi)'),
+                    subtitle: const Text('Stok ve satış gramaj (kg) olarak takip edilir'),
+                    value: _isWeighted,
+                    onChanged: (v) => setState(() => _isWeighted = v),
+                  ),
                   if (_isEdit) ...[
-                    const SizedBox(height: 8),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
                       title: const Text('Aktif ürün'),

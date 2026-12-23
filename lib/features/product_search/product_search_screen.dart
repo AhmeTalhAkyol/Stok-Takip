@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/money.dart';
+import '../../core/scale_barcode.dart';
 import '../../data/product_repository.dart';
 import '../../domain/models.dart';
 import '../data_transfer/data_transfer_screen.dart';
@@ -256,7 +257,8 @@ class _ProductCard extends StatelessWidget {
                       children: [
                         Text(p.name, style: theme.textTheme.titleMedium),
                         Text(
-                          '${p.barcode}${p.packSize == null ? '' : '  •  Koli: ${p.packSize}'}',
+                          '${p.barcode}${p.isWeighted ? '  •  Kiloluk' : ''}'
+                          '${p.packSize == null ? '' : '  •  Koli: ${p.packSize}'}',
                           style: theme.textTheme.bodySmall,
                         ),
                       ],
@@ -275,8 +277,15 @@ class _ProductCard extends StatelessWidget {
               const SizedBox(height: 10),
               Row(
                 children: [
-                  _Info(label: 'Satış fiyatı', value: Money.format(p.sellingPriceKurus, withSymbol: true)),
-                  _Info(label: 'Mevcut stok', value: '${p.currentStock}'),
+                  _Info(
+                    label: p.isWeighted ? 'Satış fiyatı (kg)' : 'Satış fiyatı',
+                    value: '${Money.format(p.sellingPriceKurus, withSymbol: true)}'
+                        '${p.isWeighted ? '/kg' : ''}',
+                  ),
+                  _Info(
+                    label: 'Mevcut stok',
+                    value: ScaleBarcode.formatQuantity(p.currentStock, isWeighted: p.isWeighted),
+                  ),
                 ],
               ),
               const Divider(height: 20),

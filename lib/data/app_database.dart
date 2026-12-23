@@ -5,7 +5,7 @@ class AppDatabase {
   AppDatabase._(this.db);
   final Database db;
 
-  static const _version = 2;
+  static const _version = 4;
 
   /// [path] verilmezse uygulamanın veritabanı klasörü kullanılır.
   /// Testlerde [inMemoryDatabasePath] verilebilir.
@@ -18,6 +18,12 @@ class AppDatabase {
       onCreate: _onCreate,
       onUpgrade: (db, oldV, newV) async {
         if (oldV < 2) await _createAppState(db);
+        if (oldV < 3) {
+          await db.execute(
+            'ALTER TABLE products ADD COLUMN is_weighted INTEGER NOT NULL DEFAULT 0',
+          );
+        }
+        if (oldV < 4) await _createSalesTables(db);
       },
     );
     return AppDatabase._(db);
@@ -31,6 +37,7 @@ class AppDatabase {
         selling_price_kurus INTEGER NOT NULL DEFAULT 0,
         current_stock INTEGER NOT NULL DEFAULT 0,
         pack_size INTEGER,
+        is_weighted INTEGER NOT NULL DEFAULT 0,
         is_active INTEGER NOT NULL DEFAULT 1
       )''');
     await db.execute('CREATE INDEX idx_products_name ON products(name COLLATE NOCASE)');
@@ -55,6 +62,33 @@ class AppDatabase {
     await db.execute('CREATE INDEX idx_entries_barcode ON stock_entries(barcode)');
     await db.execute('CREATE INDEX idx_entries_receipt ON stock_entries(receipt_id)');
     await _createAppState(db);
+    await _createSalesTables(db);
+  }
+
+  static Future<void> _createSalesTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS sales (
+        id TEXT PRIMARY KEY,
+        sale_date TEXT NOT NULL,
+        payment_method TEXT NOT NULL,
+        subtotal_kurus INTEGER NOT NULL,
+        final_total_kurus INTEGER NOT NULL,
+        price_adjustment_kurus INTEGER NOT NULL DEFAULT 0
+      )''');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_sales_date ON sales(sale_date)');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS sale_items (
+        id TEXT PRIMARY KEY,
+        sale_id TEXT NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
+        barcode TEXT NOT NULL REFERENCES products(barcode),
+        quantity INTEGER NOT NULL,
+        is_weighted INTEGER NOT NULL DEFAULT 0,
+        unit_price_kurus INTEGER NOT NULL,
+        line_total_kurus INTEGER NOT NULL
+      )''');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_sale_items_sale ON sale_items(sale_id)');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_sale_items_barcode ON sale_items(barcode)');
   }
 
   /// Basit anahtar/değer tablosu (yarım kalan taslak fiş vb. için).

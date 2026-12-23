@@ -7,6 +7,7 @@ create table if not exists public.products (
   selling_price_kurus integer not null default 0 check (selling_price_kurus >= 0),
   current_stock integer not null default 0,
   pack_size integer check (pack_size is null or pack_size > 0),
+  is_weighted boolean not null default false,
   is_active boolean not null default true,
   updated_at timestamptz not null default now()
 );
@@ -66,6 +67,61 @@ for each row execute function public.apply_stock_entry_delta();
 
 -- Not: Kapalı ekip/test kullanımında hızlı başlamak için RLS kapalı bırakılabilir;
 -- üretime geçerken kendi Supabase Auth + RLS politikalarınızı eklemeniz önerilir.
+create table if not exists public.sales (
+  id uuid primary key,
+  sale_date timestamptz not null,
+  payment_method text not null check (payment_method in ('cash', 'card')),
+  subtotal_kurus integer not null check (subtotal_kurus >= 0),
+  final_total_kurus integer not null check (final_total_kurus >= 0),
+  price_adjustment_kurus integer not null default 0,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.sale_items (
+  id uuid primary key,
+  sale_id uuid not null references public.sales(id) on delete cascade,
+  barcode text not null references public.products(barcode),
+  quantity integer not null check (quantity > 0),
+  is_weighted boolean not null default false,
+  unit_price_kurus integer not null check (unit_price_kurus >= 0),
+  line_total_kurus integer not null check (line_total_kurus >= 0)
+);
+
+create index if not exists idx_sales_date on public.sales(sale_date desc);
+create index if not exists idx_sale_items_sale on public.sale_items(sale_id);
+create index if not exists idx_sale_items_barcode on public.sale_items(barcode);
+
+create or replace function public.apply_sale_item_delta()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+begin
+  if (tg_op = 'INSERT') then
+    update public.products
+       set current_stock = current_stock - new.quantity,
+           updated_at = now()
+     where barcode = new.barcode;
+    return new;
+  elsif (tg_op = 'DELETE') then
+    update public.products
+       set current_stock = current_stock + old.quantity,
+           updated_at = now()
+     where barcode = old.barcode;
+    return old;
+  end if;
+  return null;
+end;
+$$;
+
+drop trigger if exists trg_sale_items_delta on public.sale_items;
+create trigger trg_sale_items_delta
+after insert or delete on public.sale_items
+for each row execute function public.apply_sale_item_delta();
+
 alter table public.products disable row level security;
 alter table public.receipts disable row level security;
 alter table public.stock_entries disable row level security;
+alter table public.sales disable row level security;
+alter table public.sale_items disable row level security;
