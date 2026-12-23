@@ -1,0 +1,71 @@
+-- Stok Takip - Supabase / PostgreSQL Şeması (Çoklu Cihaz / Çakışmasız Stok)
+-- Supabase Dashboard > SQL Editor içine yapıştırıp çalıştırın.
+
+create table if not exists public.products (
+  barcode text primary key,
+  name text not null,
+  selling_price_kurus integer not null default 0 check (selling_price_kurus >= 0),
+  current_stock integer not null default 0,
+  pack_size integer check (pack_size is null or pack_size > 0),
+  is_active boolean not null default true,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.receipts (
+  id uuid primary key,
+  supplier_name text not null,
+  receipt_no text,
+  receipt_date timestamptz not null,
+  total_amount_kurus integer not null check (total_amount_kurus >= 0),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.stock_entries (
+  id uuid primary key,
+  receipt_id uuid not null references public.receipts(id) on delete cascade,
+  barcode text not null references public.products(barcode),
+  quantity integer not null check (quantity > 0),
+  unit_purchase_price_kurus integer not null check (unit_purchase_price_kurus >= 0)
+);
+
+create index if not exists idx_stock_entries_barcode on public.stock_entries(barcode);
+create index if not exists idx_stock_entries_receipt on public.stock_entries(receipt_id);
+create index if not exists idx_receipts_date on public.receipts(receipt_date desc);
+
+-- Çoklu cihazda stok çakışmasını önleyen trigger:
+-- Her benzersiz (UUID) stock_entries satırı eklendiğinde stok atomik olarak artar.
+-- Aynı UUID tekrar gönderilirse (ON CONFLICT DO NOTHING) trigger yeniden tetiklenmez.
+create or replace function public.apply_stock_entry_delta()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+begin
+  if (tg_op = 'INSERT') then
+    update public.products
+       set current_stock = current_stock + new.quantity,
+           updated_at = now()
+     where barcode = new.barcode;
+    return new;
+  elsif (tg_op = 'DELETE') then
+    update public.products
+       set current_stock = current_stock - old.quantity,
+           updated_at = now()
+     where barcode = old.barcode;
+    return old;
+  end if;
+  return null;
+end;
+$$;
+
+drop trigger if exists trg_stock_entries_delta on public.stock_entries;
+create trigger trg_stock_entries_delta
+after insert or delete on public.stock_entries
+for each row execute function public.apply_stock_entry_delta();
+
+-- Not: Kapalı ekip/test kullanımında hızlı başlamak için RLS kapalı bırakılabilir;
+-- üretime geçerken kendi Supabase Auth + RLS politikalarınızı eklemeniz önerilir.
+alter table public.products disable row level security;
+alter table public.receipts disable row level security;
+alter table public.stock_entries disable row level security;

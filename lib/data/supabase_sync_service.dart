@@ -1,0 +1,354 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:sqflite/sqflite.dart';
+
+import 'app_database.dart';
+
+class SupabaseConfig {
+  const SupabaseConfig({
+    required this.url,
+    required this.anonKey,
+    this.autoSync = true,
+    this.lastSyncedAt,
+  });
+
+  final String url;
+  final String anonKey;
+  final bool autoSync;
+  final DateTime? lastSyncedAt;
+
+  bool get isConfigured => url.trim().isNotEmpty && anonKey.trim().isNotEmpty;
+
+  String get normalizedUrl {
+    final trimmed = url.trim();
+    return trimmed.endsWith('/') ? trimmed.substring(0, trimmed.length - 1) : trimmed;
+  }
+
+  SupabaseConfig copyWith({
+    String? url,
+    String? anonKey,
+    bool? autoSync,
+    DateTime? lastSyncedAt,
+  }) =>
+      SupabaseConfig(
+        url: url ?? this.url,
+        anonKey: anonKey ?? this.anonKey,
+        autoSync: autoSync ?? this.autoSync,
+        lastSyncedAt: lastSyncedAt ?? this.lastSyncedAt,
+      );
+
+  Map<String, Object?> toJson() => {
+        'url': url,
+        'anonKey': anonKey,
+        'autoSync': autoSync,
+        'lastSyncedAt': lastSyncedAt?.toIso8601String(),
+      };
+
+  factory SupabaseConfig.fromJson(Map<String, dynamic> j) => SupabaseConfig(
+        url: (j['url'] as String?) ?? '',
+        anonKey: (j['anonKey'] as String?) ?? '',
+        autoSync: (j['autoSync'] as bool?) ?? true,
+        lastSyncedAt: j['lastSyncedAt'] == null
+            ? null
+            : DateTime.tryParse(j['lastSyncedAt'] as String),
+      );
+}
+
+class SyncResult {
+  const SyncResult({
+    required this.pushedProducts,
+    required this.pushedReceipts,
+    required this.pushedEntries,
+    required this.pulledProducts,
+    required this.pulledReceipts,
+    required this.pulledEntries,
+  });
+
+  final int pushedProducts;
+  final int pushedReceipts;
+  final int pushedEntries;
+  final int pulledProducts;
+  final int pulledReceipts;
+  final int pulledEntries;
+}
+
+/// Çevrim dışı öncelikli, çoklu cihaz uyumlu Supabase PostgREST senkronizasyon servisi.
+///
+/// Çakışmasız stok modeli:
+/// - `products` gönderilirken `current_stock` gönderilmez; böylece bir cihaz diğerinin
+///   stok artışını ezemez.
+/// - `receipts` ve `stock_entries` UUID anahtarıyla `ignore-duplicates` olarak gönderilir;
+///   Supabase tarafındaki trigger her benzersiz `stock_entries` satırını stoğa tam bir kez ekler.
+/// - Ardından güncel `products.current_stock`, `receipts` ve `stock_entries` geri çekilir.
+class SupabaseSyncService extends ChangeNotifier {
+  SupabaseSyncService(this._appDb, {http.Client? client}) : _client = client ?? http.Client();
+
+  final AppDatabase _appDb;
+  final http.Client _client;
+  static const _configKey = 'supabase_sync_config';
+
+  bool _syncing = false;
+  bool get isSyncing => _syncing;
+
+  DateTime? _lastSyncedAt;
+  DateTime? get lastSyncedAt => _lastSyncedAt;
+
+  Future<SupabaseConfig> loadConfig() async {
+    final rows = await _appDb.db.query('app_state', where: 'key = ?', whereArgs: [_configKey]);
+    if (rows.isEmpty) return const SupabaseConfig(url: '', anonKey: '');
+    try {
+      final cfg = SupabaseConfig.fromJson(
+        jsonDecode(rows.first['value'] as String) as Map<String, dynamic>,
+      );
+      _lastSyncedAt = cfg.lastSyncedAt;
+      return cfg;
+    } catch (_) {
+      return const SupabaseConfig(url: '', anonKey: '');
+    }
+  }
+
+  Future<void> saveConfig(SupabaseConfig config) async {
+    await _appDb.db.rawInsert(
+      'INSERT OR REPLACE INTO app_state(key, value) VALUES(?, ?)',
+      [_configKey, jsonEncode(config.toJson())],
+    );
+    _lastSyncedAt = config.lastSyncedAt;
+    notifyListeners();
+  }
+
+  Map<String, String> _headers(SupabaseConfig config, {String? prefer}) => {
+        'apikey': config.anonKey.trim(),
+        'Authorization': 'Bearer ${config.anonKey.trim()}',
+        'Content-Type': 'application/json',
+        'Prefer': ?prefer,
+      };
+
+  /// Supabase bağlantısının ve `products` tablosunun erişilebilir olduğunu doğrular.
+  Future<void> testConnection(SupabaseConfig config) async {
+    if (!config.isConfigured) {
+      throw StateError('Supabase URL ve Anon Key girilmelidir.');
+    }
+    final uri = Uri.parse('${config.normalizedUrl}/rest/v1/products?select=barcode&limit=1');
+    final resp = await _client.get(uri, headers: _headers(config));
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw StateError('Bağlantı hatası (${resp.statusCode}): ${resp.body}');
+    }
+  }
+
+  /// Arka plan otomatik senkronizasyonu: yapılandırılmamışsa, kapalıysa veya internet yoksa
+  /// sessizce atlanır ve uygulamayı hiç bloklamaz.
+  Future<SyncResult?> tryAutoSync() async {
+    if (_syncing) return null;
+    final config = await loadConfig();
+    if (!config.isConfigured || !config.autoSync) return null;
+    try {
+      return await syncAll(config);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Çift yönlü senkronizasyon: önce yereldeki verileri buluta gönderir,
+  /// ardından buluttaki güncel stok/katalog ve fişleri yerel veritabanına birleştirir.
+  Future<SyncResult> syncAll(SupabaseConfig config) async {
+    if (!config.isConfigured) {
+      throw StateError('Supabase URL ve Anon Key ayarlanmamış.');
+    }
+    if (_syncing) {
+      throw StateError('Senkronizasyon zaten devam ediyor.');
+    }
+    _syncing = true;
+    notifyListeners();
+    try {
+      final pushed = await _push(config);
+      final pulled = await _pull(config);
+      final now = DateTime.now();
+      await saveConfig(config.copyWith(lastSyncedAt: now));
+      return SyncResult(
+        pushedProducts: pushed.$1,
+        pushedReceipts: pushed.$2,
+        pushedEntries: pushed.$3,
+        pulledProducts: pulled.$1,
+        pulledReceipts: pulled.$2,
+        pulledEntries: pulled.$3,
+      );
+    } finally {
+      _syncing = false;
+      notifyListeners();
+    }
+  }
+
+  /// Yalnızca buluttaki ürün/fiş verilerini yerel veritabanına çeker.
+  Future<SyncResult> pullOnly(SupabaseConfig config) async {
+    if (!config.isConfigured) {
+      throw StateError('Supabase URL ve Anon Key ayarlanmamış.');
+    }
+    if (_syncing) {
+      throw StateError('Senkronizasyon zaten devam ediyor.');
+    }
+    _syncing = true;
+    notifyListeners();
+    try {
+      final pulled = await _pull(config);
+      final now = DateTime.now();
+      await saveConfig(config.copyWith(lastSyncedAt: now));
+      return SyncResult(
+        pushedProducts: 0,
+        pushedReceipts: 0,
+        pushedEntries: 0,
+        pulledProducts: pulled.$1,
+        pulledReceipts: pulled.$2,
+        pulledEntries: pulled.$3,
+      );
+    } finally {
+      _syncing = false;
+      notifyListeners();
+    }
+  }
+
+  Future<(int, int, int)> _push(SupabaseConfig config) async {
+    final products = await _appDb.db.query('products');
+    final receipts = await _appDb.db.query('receipts');
+    final entries = await _appDb.db.query('stock_entries');
+
+    if (products.isNotEmpty) {
+      // ÖNEMLİ: `current_stock` gönderilmez; bulutta stok yalnızca trigger + stock_entries
+      // ile hesaplanır. Böylece birden fazla cihaz birbirinin stoğunu ezmez.
+      final body = [
+        for (final p in products)
+          {
+            'barcode': p['barcode'],
+            'name': p['name'],
+            'selling_price_kurus': p['selling_price_kurus'],
+            'pack_size': p['pack_size'],
+            'is_active': (p['is_active'] as int) == 1,
+          },
+      ];
+      await _postRows(
+        config,
+        'products',
+        'barcode',
+        body,
+        resolution: 'merge-duplicates',
+      );
+    }
+
+    if (receipts.isNotEmpty) {
+      await _postRows(
+        config,
+        'receipts',
+        'id',
+        receipts,
+        resolution: 'ignore-duplicates',
+      );
+    }
+
+    if (entries.isNotEmpty) {
+      await _postRows(
+        config,
+        'stock_entries',
+        'id',
+        entries,
+        resolution: 'ignore-duplicates',
+      );
+    }
+
+    return (products.length, receipts.length, entries.length);
+  }
+
+  Future<void> _postRows(
+    SupabaseConfig config,
+    String table,
+    String conflictColumn,
+    List<Map<String, Object?>> rows, {
+    required String resolution,
+  }) async {
+    final uri = Uri.parse('${config.normalizedUrl}/rest/v1/$table?on_conflict=$conflictColumn');
+    final resp = await _client.post(
+      uri,
+      headers: _headers(config, prefer: 'resolution=$resolution,return=minimal'),
+      body: jsonEncode(rows),
+    );
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw StateError('$table gönderilemedi (${resp.statusCode}): ${resp.body}');
+    }
+  }
+
+  Future<(int, int, int)> _pull(SupabaseConfig config) async {
+    final products = await _fetchTable(
+      config,
+      'products?select=barcode,name,selling_price_kurus,current_stock,pack_size,is_active',
+    );
+    final receipts = await _fetchTable(
+      config,
+      'receipts?select=id,supplier_name,receipt_no,receipt_date,total_amount_kurus',
+    );
+    final entries = await _fetchTable(
+      config,
+      'stock_entries?select=id,receipt_id,barcode,quantity,unit_purchase_price_kurus',
+    );
+
+    await _appDb.db.transaction((txn) async {
+      for (final p in products) {
+        final isActiveRaw = p['is_active'];
+        final isActiveInt =
+            isActiveRaw is bool ? (isActiveRaw ? 1 : 0) : (isActiveRaw as int? ?? 1);
+        await txn.insert(
+          'products',
+          {
+            'barcode': p['barcode'] as String,
+            'name': p['name'] as String,
+            'selling_price_kurus': (p['selling_price_kurus'] as num).toInt(),
+            'current_stock': (p['current_stock'] as num).toInt(),
+            'pack_size': (p['pack_size'] as num?)?.toInt(),
+            'is_active': isActiveInt,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+
+      for (final r in receipts) {
+        await txn.insert(
+          'receipts',
+          {
+            'id': r['id'] as String,
+            'supplier_name': r['supplier_name'] as String,
+            'receipt_no': r['receipt_no'] as String?,
+            'receipt_date': r['receipt_date'] as String,
+            'total_amount_kurus': (r['total_amount_kurus'] as num).toInt(),
+          },
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
+
+      for (final e in entries) {
+        await txn.insert(
+          'stock_entries',
+          {
+            'id': e['id'] as String,
+            'receipt_id': e['receipt_id'] as String,
+            'barcode': e['barcode'] as String,
+            'quantity': (e['quantity'] as num).toInt(),
+            'unit_purchase_price_kurus': (e['unit_purchase_price_kurus'] as num).toInt(),
+          },
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
+    });
+
+    return (products.length, receipts.length, entries.length);
+  }
+
+  Future<List<Map<String, dynamic>>> _fetchTable(SupabaseConfig config, String query) async {
+    final uri = Uri.parse('${config.normalizedUrl}/rest/v1/$query');
+    final resp = await _client.get(uri, headers: _headers(config));
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw StateError('Veri çekilemedi (${resp.statusCode}): ${resp.body}');
+    }
+    final decoded = jsonDecode(resp.body);
+    if (decoded is! List) return const [];
+    return decoded.cast<Map<String, dynamic>>();
+  }
+}

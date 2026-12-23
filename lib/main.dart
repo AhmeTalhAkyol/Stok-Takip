@@ -7,6 +7,7 @@ import 'data/draft_store.dart';
 import 'data/product_repository.dart';
 import 'data/product_transfer_service.dart';
 import 'data/receipt_repository.dart';
+import 'data/supabase_sync_service.dart';
 import 'features/home_screen.dart';
 
 Future<void> main() async {
@@ -28,6 +29,7 @@ class StokTakipApp extends StatelessWidget {
         Provider(create: (_) => ReceiptRepository(db)),
         Provider(create: (_) => DraftStore(db)),
         Provider(create: (_) => ProductTransferService(db)),
+        ChangeNotifierProvider(create: (_) => SupabaseSyncService(db)),
       ],
       child: MaterialApp(
         title: 'Stok Takip',

@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../../data/product_transfer_service.dart';
+import '../../data/supabase_sync_service.dart';
 
 /// Toplu ürün yükleme (CSV/Excel), dışa aktarma ve tam JSON yedekleme ekranı.
 class DataTransferScreen extends StatefulWidget {
@@ -15,6 +16,79 @@ class DataTransferScreen extends StatefulWidget {
 
 class _DataTransferScreenState extends State<DataTransferScreen> {
   bool _busy = false;
+  final _supaUrl = TextEditingController();
+  final _supaKey = TextEditingController();
+  bool _autoSync = true;
+  DateTime? _lastSyncedAt;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSupabaseConfig();
+  }
+
+  @override
+  void dispose() {
+    _supaUrl.dispose();
+    _supaKey.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadSupabaseConfig() async {
+    final cfg = await context.read<SupabaseSyncService>().loadConfig();
+    if (!mounted) return;
+    _supaUrl.text = cfg.url;
+    _supaKey.text = cfg.anonKey;
+    setState(() {
+      _autoSync = cfg.autoSync;
+      _lastSyncedAt = cfg.lastSyncedAt;
+    });
+  }
+
+  SupabaseConfig _currentSupabaseConfig() => SupabaseConfig(
+        url: _supaUrl.text.trim(),
+        anonKey: _supaKey.text.trim(),
+        autoSync: _autoSync,
+        lastSyncedAt: _lastSyncedAt,
+      );
+
+  Future<void> _testSupabase() async {
+    if (_busy) return;
+    final sync = context.read<SupabaseSyncService>();
+    final cfg = _currentSupabaseConfig();
+    setState(() => _busy = true);
+    try {
+      await sync.saveConfig(cfg);
+      await sync.testConnection(cfg);
+      _showSnack('Supabase bağlantısı başarılı!');
+    } catch (e) {
+      _showSnack('$e', isError: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _syncSupabase({bool pullOnly = false}) async {
+    if (_busy) return;
+    final sync = context.read<SupabaseSyncService>();
+    final cfg = _currentSupabaseConfig();
+    setState(() => _busy = true);
+    try {
+      await sync.saveConfig(cfg);
+      final r = pullOnly ? await sync.pullOnly(cfg) : await sync.syncAll(cfg);
+      await _loadSupabaseConfig();
+      _showSnack(
+        pullOnly
+            ? 'Buluttan çekildi: ${r.pulledProducts} ürün, ${r.pulledReceipts} fiş.'
+            : 'Senkronize edildi: ${r.pushedProducts} ürün gönderildi, '
+                '${r.pulledProducts} ürün / ${r.pulledReceipts} fiş güncel.',
+      );
+    } catch (e) {
+      _showSnack('Senkronizasyon hatası: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   void _showSnack(String message, {bool isError = false}) {
     if (!mounted) return;
@@ -267,6 +341,82 @@ class _DataTransferScreenState extends State<DataTransferScreen> {
                             onPressed: _busy ? null : _restoreBackupJson,
                             icon: const Icon(Icons.restore),
                             label: const Text('Yedekten Geri Yükle'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Supabase Bulut Senkronizasyonu', style: theme.textTheme.titleMedium),
+                      const SizedBox(height: 6),
+                      Text(
+                        _lastSyncedAt == null
+                            ? 'İsteğe bağlıdır; ayarlanmazsa uygulama tamamen çevrim dışı çalışır. '
+                                'Tablolar için repodaki supabase/schema.sql dosyasını SQL Editor\'de çalıştırın.'
+                            : 'Son senkronizasyon: ${DateFormat('dd.MM.yyyy HH:mm').format(_lastSyncedAt!)}',
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _supaUrl,
+                        keyboardType: TextInputType.url,
+                        decoration: const InputDecoration(
+                          labelText: 'Supabase Project URL',
+                          hintText: 'https://xxxx.supabase.co',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: _supaKey,
+                        obscureText: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Supabase Anon Key',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Otomatik senkronizasyon'),
+                        subtitle: const Text('Fiş onayından sonra ve 2 dk\'da bir arka planda eşitler'),
+                        value: _autoSync,
+                        onChanged: _busy
+                            ? null
+                            : (v) async {
+                                setState(() => _autoSync = v);
+                                await context
+                                    .read<SupabaseSyncService>()
+                                    .saveConfig(_currentSupabaseConfig());
+                              },
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilledButton.icon(
+                            onPressed: _busy ? null : () => _syncSupabase(),
+                            icon: const Icon(Icons.sync),
+                            label: const Text('Şimdi Senkronize Et'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: _busy ? null : () => _syncSupabase(pullOnly: true),
+                            icon: const Icon(Icons.cloud_download_outlined),
+                            label: const Text('Buluttan Çek'),
+                          ),
+                          TextButton(
+                            onPressed: _busy ? null : _testSupabase,
+                            child: const Text('Bağlantıyı Test Et'),
                           ),
                         ],
                       ),

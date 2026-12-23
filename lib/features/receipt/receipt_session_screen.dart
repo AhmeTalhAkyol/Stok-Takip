@@ -7,6 +7,7 @@ import '../../core/money.dart';
 import '../../data/draft_store.dart';
 import '../../data/product_repository.dart';
 import '../../data/receipt_repository.dart';
+import '../../data/supabase_sync_service.dart';
 import 'line_entry_sheet.dart';
 import 'receipt_confirm_sheet.dart';
 import 'receipt_draft.dart';
@@ -151,6 +152,7 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
     if (_busy) return;
     _busy = true;
     final receipts = context.read<ReceiptRepository>();
+    final sync = context.read<SupabaseSyncService>();
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);
     await _scanner.pause();
@@ -163,6 +165,8 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
       _saving = true;
       await receipts.confirmReceipt(receipt, entries);
       await _draftStore.clear();
+      // İnternet ve Supabase ayarı varsa fişi arka planda hemen gönder (bekletmeden).
+      sync.tryAutoSync();
       saved = true;
       messenger.showSnackBar(SnackBar(
         content: Text('Fiş kaydedildi: ${entries.length} kalem, '

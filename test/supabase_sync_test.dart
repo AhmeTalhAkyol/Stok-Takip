@@ -1,0 +1,144 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:stok_takip/data/app_database.dart';
+import 'package:stok_takip/data/product_repository.dart';
+import 'package:stok_takip/data/receipt_repository.dart';
+import 'package:stok_takip/data/supabase_sync_service.dart';
+import 'package:stok_takip/domain/models.dart';
+
+void main() {
+  sqfliteFfiInit();
+  databaseFactory = databaseFactoryFfi;
+
+  late AppDatabase db;
+  late ProductRepository products;
+  late ReceiptRepository receipts;
+
+  setUp(() async {
+    db = await AppDatabase.open(path: inMemoryDatabasePath);
+    products = ProductRepository(db);
+    receipts = ReceiptRepository(db);
+  });
+
+  tearDown(() => db.close());
+
+  test('ayarlar yerel app_state tablosunda saklanır', () async {
+    final sync = SupabaseSyncService(db);
+    expect((await sync.loadConfig()).isConfigured, false);
+
+    await sync.saveConfig(const SupabaseConfig(
+      url: 'https://demo.supabase.co/',
+      anonKey: 'test-anon-key',
+      autoSync: false,
+    ));
+    final loaded = await sync.loadConfig();
+    expect(loaded.isConfigured, true);
+    expect(loaded.autoSync, false);
+    expect(loaded.normalizedUrl, 'https://demo.supabase.co');
+  });
+
+  test('syncAll current_stock alanını ezmeden gönderir ve ignore-duplicates kullanır', () async {
+    await products.insert(const Product(barcode: '0012345', name: 'Yerel Ürün', sellingPriceKurus: 1500));
+    await receipts.confirmReceipt(
+      Receipt(
+        id: '11111111-1111-4111-8111-111111111111',
+        supplierName: 'Tedarikçi A',
+        receiptDate: DateTime(2026, 6, 1),
+        totalAmountKurus: 10000,
+      ),
+      [
+        const StockEntry(
+          id: '22222222-2222-4222-8222-222222222222',
+          receiptId: '11111111-1111-4111-8111-111111111111',
+          barcode: '0012345',
+          quantity: 10,
+          unitPurchasePriceKurus: 1000,
+        ),
+      ],
+    );
+
+    final postedTables = <String>[];
+    final prefers = <String, String?>{};
+    List<dynamic>? sentProducts;
+
+    final mockClient = MockClient((request) async {
+      expect(request.headers['apikey'], 'anon-123');
+      if (request.method == 'POST') {
+        postedTables.add(request.url.path);
+        prefers[request.url.path] = request.headers['Prefer'];
+        if (request.url.path.endsWith('/products')) {
+          sentProducts = jsonDecode(request.body) as List<dynamic>;
+        }
+        return http.Response('', 201);
+      }
+      if (request.method == 'GET' && request.url.path.endsWith('/products')) {
+        // Bulut başka bir telefondan gelen +12 stoğu da içeriyor (toplam 22)
+        return http.Response(
+          jsonEncode([
+            {
+              'barcode': '0012345',
+              'name': 'Yerel Ürün',
+              'selling_price_kurus': 1500,
+              'current_stock': 22,
+              'pack_size': null,
+              'is_active': true,
+            },
+            {
+              'barcode': '0099999',
+              'name': 'Bulut Ürünü',
+              'selling_price_kurus': 4250,
+              'current_stock': 5,
+              'pack_size': 12,
+              'is_active': true,
+            },
+          ]),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (request.method == 'GET' && request.url.path.endsWith('/receipts')) {
+        return http.Response(jsonEncode([]), 200);
+      }
+      if (request.method == 'GET' && request.url.path.endsWith('/stock_entries')) {
+        return http.Response(jsonEncode([]), 200);
+      }
+      return http.Response('not found', 404);
+    });
+
+    final sync = SupabaseSyncService(db, client: mockClient);
+    const cfg = SupabaseConfig(url: 'https://demo.supabase.co', anonKey: 'anon-123');
+    final result = await sync.syncAll(cfg);
+
+    expect(postedTables, ['/rest/v1/products', '/rest/v1/receipts', '/rest/v1/stock_entries']);
+    expect(prefers['/rest/v1/products'], contains('merge-duplicates'));
+    expect(prefers['/rest/v1/receipts'], contains('ignore-duplicates'));
+    expect(prefers['/rest/v1/stock_entries'], contains('ignore-duplicates'));
+    // Çoklu cihaz güvenliği: products gönderiminde current_stock alanı yer almamalı.
+    expect((sentProducts!.single as Map).containsKey('current_stock'), false);
+
+    expect(result.pushedProducts, 1);
+    expect(result.pulledProducts, 2);
+
+    // Buluttaki toplam stok (22) yerel ürüne yansımalı.
+    expect((await products.getByBarcode('0012345'))!.currentStock, 22);
+    expect((await products.getByBarcode('0099999'))!.name, 'Bulut Ürünü');
+  });
+
+  test('tryAutoSync yapılandırılmamışsa veya internet yoksa sessizce null döner', () async {
+    final failingClient = MockClient((_) async => throw Exception('offline'));
+    final sync = SupabaseSyncService(db, client: failingClient);
+
+    expect(await sync.tryAutoSync(), isNull);
+
+    await sync.saveConfig(const SupabaseConfig(
+      url: 'https://demo.supabase.co',
+      anonKey: 'anon-123',
+      autoSync: true,
+    ));
+    expect(await sync.tryAutoSync(), isNull);
+  });
+}

@@ -1,5 +1,9 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
 
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../data/supabase_sync_service.dart';
 import 'product_search/product_search_screen.dart';
 import 'receipt/receipt_history_screen.dart';
 import 'receipt/receipt_start_screen.dart';
@@ -15,6 +19,32 @@ class _HomeScreenState extends State<HomeScreen> {
   int _index = 0;
   int _searchRefreshTick = 0;
   int _historyRefreshTick = 0;
+  Timer? _syncTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    // Supabase yapılandırıldıysa açılışta ve 2 dakikada bir arka planda senkronize et.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _runAutoSync());
+    _syncTimer = Timer.periodic(const Duration(minutes: 2), (_) => _runAutoSync());
+  }
+
+  @override
+  void dispose() {
+    _syncTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _runAutoSync() async {
+    if (!mounted) return;
+    final res = await context.read<SupabaseSyncService>().tryAutoSync();
+    if (res != null && mounted) {
+      setState(() {
+        _searchRefreshTick++;
+        _historyRefreshTick++;
+      });
+    }
+  }
 
   static const _destinations = [
     NavigationDestination(icon: Icon(Icons.search), label: 'Ürün Arama'),
