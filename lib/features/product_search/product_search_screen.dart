@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import '../../core/money.dart';
 import '../../data/product_repository.dart';
 import '../../domain/models.dart';
+import '../data_transfer/data_transfer_screen.dart';
 import 'product_edit_sheet.dart';
 
 class ProductSearchScreen extends StatefulWidget {
@@ -120,6 +121,16 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
       appBar: AppBar(
         title: const Text('Ürün Arama'),
         actions: [
+          IconButton(
+            tooltip: 'İçe / Dışa Aktar & Yedekle',
+            icon: const Icon(Icons.import_export),
+            onPressed: () async {
+              await Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const DataTransferScreen()),
+              );
+              if (mounted) await _load();
+            },
+          ),
           if (kDebugMode)
             IconButton(
               tooltip: 'Örnek ürün ekle (debug)',
