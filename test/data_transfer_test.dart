@@ -348,7 +348,7 @@ void main() {
     expect(alabalik.vatRate, 10);
 
     final kollagen = plan.products.firstWhere((p) => p.barcode == '8699649126572');
-    expect(kollagen.name, 'DESTEK KOLLAGEN KREM 50');
+    expect(kollagen.name, 'DESTEK KOLLAGEN KREM 50 ml');
     expect(kollagen.purchasePriceKurus, 20000); // 240 TL KDV dahil -> 200 TL KDV hariç
     expect(kollagen.vatRate, 20);
   });

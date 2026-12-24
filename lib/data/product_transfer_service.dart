@@ -342,7 +342,16 @@ class ProductTransferService {
       }
       final size = cell(row, m.sizeIdx).replaceAll(RegExp(r'\s+'), ' ').trim();
       if (size.isNotEmpty && !foldForSearch(name).contains(foldForSearch(size))) {
-        name = '$name $size';
+        final sizeHeader = (m.sizeIdx >= 0 && m.sizeIdx < sheet.headers.length)
+            ? sheet.headers[m.sizeIdx]
+            : '';
+        final formattedSize = _formatSizeSuffix(
+          size: size,
+          sizeHeader: sizeHeader,
+          productName: name,
+          sheetName: sheet.name,
+        );
+        name = '$name $formattedSize';
       }
 
       var vatRate = 1;
@@ -684,6 +693,39 @@ class ProductTransferService {
       return true;
     }
     return false;
+  }
+
+  static String _formatSizeSuffix({
+    required String size,
+    required String sizeHeader,
+    required String productName,
+    required String sheetName,
+  }) {
+    // Zaten birim içeriyorsa (ör. "200 ML", "500 GR", "30 ADET") olduğu gibi bırak.
+    if (!RegExp(r'^\d+([.,]\d+)?$').hasMatch(size)) return size;
+    final h = _normHeader(sizeHeader);
+    final hasMl = h.contains('ml');
+    final hasGr = h.contains('gr');
+    if (hasMl && !hasGr) return '$size ml';
+    if (hasGr && !hasMl) return '$size gr';
+    if (hasMl && hasGr) {
+      final ctx = '${_normHeader(sheetName)} ${_normHeader(productName)}';
+      if (ctx.contains('sase') || ctx.contains('kapsul') || ctx.contains('tablet')) {
+        return '$size adet';
+      }
+      if (ctx.contains('sabun') ||
+          ctx.contains('toz') ||
+          ctx.contains('powder') ||
+          ctx.contains('ozu') ||
+          ctx.contains('pekmez') ||
+          ctx.contains('macun') ||
+          ctx.contains('tuz') ||
+          ctx.contains('kahve')) {
+        return '$size gr';
+      }
+      return '$size ml';
+    }
+    return size;
   }
 
   static String _normHeader(String raw) => foldForSearch(raw)
