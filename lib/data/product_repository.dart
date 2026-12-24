@@ -47,10 +47,11 @@ class ProductRepository {
 
   /// Tüm ürünleri (veya aramaya uyanları) listeler.
   /// [includeInactive] true ise pasif ürünler de dahil edilir.
+  /// [limit] null ise eşleşen tüm ürünler döndürülür.
   Future<List<ProductSearchResult>> listAll({
     String query = '',
     bool includeInactive = false,
-    int limit = 200,
+    int? limit,
   }) async {
     final q = query.trim();
     // Terazi etiketi okutulduysa (ör. 2701402010120) 7 haneli ürün anahtarını (2701402) da ara.
@@ -76,10 +77,30 @@ class ProductRepository {
         if (a.isActive != b.isActive) return a.isActive ? -1 : 1;
         return foldForSearch(a.name).compareTo(foldForSearch(b.name));
       });
-    final results = <ProductSearchResult>[];
-    for (final product in matches.take(limit)) {
-      results.add(ProductSearchResult(product, await lastPurchase(product.barcode)));
+
+    // N+1 sorgusunu önlemek için tüm son alışları tek sorguda çekip barkoda göre eşle.
+    final lastRows = await _db.rawQuery('''
+      SELECT e.barcode, r.receipt_date AS d, e.quantity AS q, e.unit_purchase_price_kurus AS p
+      FROM stock_entries e JOIN receipts r ON r.id = e.receipt_id
+      ORDER BY r.receipt_date DESC, e.rowid DESC
+    ''');
+    final lastByBarcode = <String, LastPurchase>{};
+    for (final r in lastRows) {
+      final b = r['barcode'] as String;
+      lastByBarcode.putIfAbsent(
+        b,
+        () => LastPurchase(
+          DateTime.parse(r['d'] as String).toLocal(),
+          r['q'] as int,
+          r['p'] as int,
+        ),
+      );
     }
-    return results;
+
+    final iterable = limit == null ? matches : matches.take(limit);
+    return [
+      for (final product in iterable)
+        ProductSearchResult(product, lastByBarcode[product.barcode]),
+    ];
   }
 }
