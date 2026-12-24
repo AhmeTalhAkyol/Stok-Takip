@@ -121,3 +121,6 @@ app.*.symbols
 # IDE files
 .idea/
 *.iml
+
+# Local Supabase build config
+supabase.env.json

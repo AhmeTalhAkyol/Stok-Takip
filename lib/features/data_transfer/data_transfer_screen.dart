@@ -252,6 +252,8 @@ class _DataTransferScreenState extends State<DataTransferScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final hasEmbeddedSupabase =
+        SupabaseConfig.defaultUrl.isNotEmpty && SupabaseConfig.defaultAnonKey.isNotEmpty;
     return Scaffold(
       appBar: AppBar(title: const Text('Veri Aktarımı & Yedekleme')),
       body: Align(
@@ -358,35 +360,45 @@ class _DataTransferScreenState extends State<DataTransferScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Supabase Bulut Senkronizasyonu', style: theme.textTheme.titleMedium),
+                      Text(
+                        hasEmbeddedSupabase
+                            ? 'Bulut Senkronizasyonu (Aktif)'
+                            : 'Supabase Bulut Senkronizasyonu',
+                        style: theme.textTheme.titleMedium,
+                      ),
                       const SizedBox(height: 6),
                       Text(
                         _lastSyncedAt == null
-                            ? 'İsteğe bağlıdır; ayarlanmazsa uygulama tamamen çevrim dışı çalışır. '
-                                'Tablolar için repodaki supabase/schema.sql dosyasını SQL Editor\'de çalıştırın.'
+                            ? (hasEmbeddedSupabase
+                                ? 'İşletme bulut veritabanına otomatik bağlı. '
+                                    'İnternet olduğunda veriler tüm cihazlarla otomatik eşitlenir.'
+                                : 'İsteğe bağlıdır; ayarlanmazsa uygulama tamamen çevrim dışı çalışır. '
+                                    'Tablolar için repodaki supabase/schema.sql dosyasını SQL Editor\'de çalıştırın.')
                             : 'Son senkronizasyon: ${DateFormat('dd.MM.yyyy HH:mm').format(_lastSyncedAt!)}',
                       ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: _supaUrl,
-                        keyboardType: TextInputType.url,
-                        decoration: const InputDecoration(
-                          labelText: 'Supabase Project URL',
-                          hintText: 'https://xxxx.supabase.co',
-                          border: OutlineInputBorder(),
-                          isDense: true,
+                      if (!hasEmbeddedSupabase) ...[
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _supaUrl,
+                          keyboardType: TextInputType.url,
+                          decoration: const InputDecoration(
+                            labelText: 'Supabase Project URL',
+                            hintText: 'https://xxxx.supabase.co',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 8),
-                      TextField(
-                        controller: _supaKey,
-                        obscureText: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Supabase Anon Key',
-                          border: OutlineInputBorder(),
-                          isDense: true,
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _supaKey,
+                          obscureText: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Supabase Anon Key',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
                         ),
-                      ),
+                      ],
                       const SizedBox(height: 4),
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
