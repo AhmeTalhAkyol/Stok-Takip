@@ -9,6 +9,7 @@ import '../../core/scan_beep.dart';
 import '../../data/product_repository.dart';
 import '../../data/sale_repository.dart';
 import '../../data/supabase_sync_service.dart';
+import '../../domain/models.dart';
 import '../product_search/product_edit_sheet.dart';
 import 'sale_cart.dart';
 import 'sale_checkout_dialog.dart';
@@ -90,9 +91,61 @@ class _SalesScreenState extends State<SalesScreen> {
     final code = value.trim();
     _manualController.clear();
     if (code.isEmpty || _busy) return;
+    // Yalnızca rakam değilse doğrudan isimle arama penceresini o kelimeyle aç.
+    if (!RegExp(r'^\d+$').hasMatch(code)) {
+      _searchAndAddByName(initialQuery: code);
+      return;
+    }
     _addBarcode(code).then((_) {
       if (mounted) _manualFocus.requestFocus();
     });
+  }
+
+  Future<void> _searchAndAddByName({String initialQuery = ''}) async {
+    if (_busy) return;
+    _busy = true;
+    final repo = context.read<ProductRepository>();
+    final messenger = ScaffoldMessenger.of(context);
+    await _scanner.pause();
+    Product? picked;
+    try {
+      if (!mounted) return;
+      picked = await showModalBottomSheet<Product>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        useSafeArea: true,
+        builder: (_) => _ProductNamePickerSheet(
+          repo: repo,
+          initialQuery: initialQuery,
+        ),
+      );
+    } finally {
+      _busy = false;
+    }
+
+    if (!mounted) return;
+    if (picked != null) {
+      if (picked.isWeighted) {
+        await _promptWeightAndAdd(picked);
+        return;
+      }
+      _cart.addUnitProduct(picked);
+      ScanBeep.play();
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(
+          duration: const Duration(milliseconds: 900),
+          content: Text('${picked.name} sepete eklendi'),
+        ),
+      );
+    }
+
+    if (mounted && widget.isActive) {
+      _lastScanAt = DateTime.now();
+      _stabilizer.markResumed();
+      await _scanner.start();
+    }
   }
 
   Future<void> _addBarcode(String rawCode) async {
@@ -338,17 +391,29 @@ class _SalesScreenState extends State<SalesScreen> {
         ),
         Padding(
           padding: const EdgeInsets.all(8),
-          child: TextField(
-            controller: _manualController,
-            focusNode: _manualFocus,
-            textInputAction: TextInputAction.done,
-            onSubmitted: _onManualSubmit,
-            decoration: const InputDecoration(
-              isDense: true,
-              hintText: 'Barkod / terazi etiketi okut',
-              prefixIcon: Icon(Icons.qr_code_scanner),
-              border: OutlineInputBorder(),
-            ),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _manualController,
+                  focusNode: _manualFocus,
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: _onManualSubmit,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    hintText: 'Barkod okut veya ürün adı yaz',
+                    prefixIcon: Icon(Icons.qr_code_scanner),
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.tonalIcon(
+                onPressed: _searchAndAddByName,
+                icon: const Icon(Icons.search),
+                label: const Text('İsimle Ekle'),
+              ),
+            ],
           ),
         ),
       ],
@@ -452,6 +517,122 @@ class _SalesScreenState extends State<SalesScreen> {
           ],
         );
       },
+    );
+  }
+}
+
+class _ProductNamePickerSheet extends StatefulWidget {
+  const _ProductNamePickerSheet({
+    required this.repo,
+    this.initialQuery = '',
+  });
+
+  final ProductRepository repo;
+  final String initialQuery;
+
+  @override
+  State<_ProductNamePickerSheet> createState() => _ProductNamePickerSheetState();
+}
+
+class _ProductNamePickerSheetState extends State<_ProductNamePickerSheet> {
+  late final TextEditingController _ctrl = TextEditingController(text: widget.initialQuery);
+  List<ProductSearchResult> _results = const [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _search(widget.initialQuery);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _search(String q) async {
+    setState(() => _loading = true);
+    final res = await widget.repo.listAll(query: q, includeInactive: false, limit: 50);
+    if (!mounted) return;
+    setState(() {
+      _results = res;
+      _loading = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final height = MediaQuery.sizeOf(context).height * 0.75;
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SizedBox(
+        height: height,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: TextField(
+                controller: _ctrl,
+                autofocus: true,
+                textInputAction: TextInputAction.search,
+                onChanged: _search,
+                decoration: InputDecoration(
+                  hintText: 'Ürün adı veya barkod ara...',
+                  prefixIcon: const Icon(Icons.search),
+                  border: const OutlineInputBorder(),
+                  suffixIcon: _ctrl.text.isEmpty
+                      ? null
+                      : IconButton(
+                          icon: const Icon(Icons.clear),
+                          onPressed: () {
+                            _ctrl.clear();
+                            _search('');
+                          },
+                        ),
+                ),
+              ),
+            ),
+            if (_loading) const LinearProgressIndicator(),
+            Expanded(
+              child: !_loading && _results.isEmpty
+                  ? const Center(child: Text('Eşleşen ürün bulunamadı.'))
+                  : ListView.separated(
+                      itemCount: _results.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (_, i) {
+                        final p = _results[i].product;
+                        return ListTile(
+                          title: Text(p.name),
+                          subtitle: Text(
+                            '${p.barcode}  •  Stok: ${ScaleBarcode.formatQuantity(p.currentStock, isWeighted: p.isWeighted)}'
+                            '${p.vatRate > 0 ? '  •  KDV %${p.vatRate}' : ''}',
+                          ),
+                          trailing: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                '${Money.format(p.sellingPriceKurus, withSymbol: true)}'
+                                '${p.isWeighted ? '/kg' : ''}',
+                                style: theme.textTheme.titleSmall,
+                              ),
+                              if (p.vatRate > 0)
+                                Text(
+                                  'Kart: ${Money.format(p.sellingPriceWithVatKurus, withSymbol: true)}',
+                                  style: theme.textTheme.labelSmall,
+                                ),
+                            ],
+                          ),
+                          onTap: () => Navigator.pop(context, p),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
