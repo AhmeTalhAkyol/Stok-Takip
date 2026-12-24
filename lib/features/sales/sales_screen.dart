@@ -429,12 +429,11 @@ class _SalesScreenState extends State<SalesScreen> {
                           children: [
                             Text(
                               '${_cart.totalPackageCount} ürün • '
-                              'KDV hariç: ${Money.format(_cart.netSubtotalKurus, withSymbol: true)} • '
-                              'KDV: ${Money.format(_cart.totalVatKurus, withSymbol: true)}',
+                              'Kart (+KDV): ${Money.format(_cart.subtotalKurus, withSymbol: true)}',
                               style: theme.textTheme.labelMedium,
                             ),
                             Text(
-                              'Toplam: ${Money.format(_cart.subtotalKurus, withSymbol: true)}',
+                              'Nakit: ${Money.format(_cart.netSubtotalKurus, withSymbol: true)}',
                               style: theme.textTheme.titleLarge,
                             ),
                           ],

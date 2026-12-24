@@ -8,7 +8,6 @@ import '../../core/money.dart';
 import '../../core/scale_barcode.dart';
 import '../../data/receipt_repository.dart';
 import '../../domain/models.dart';
-import 'receipt_start_screen.dart';
 
 enum _DocFilter { all, receipt, invoice }
 
@@ -74,67 +73,11 @@ class _ReceiptHistoryScreenState extends State<ReceiptHistoryScreen> {
     });
   }
 
-  Future<void> _addDocument() async {
-    final chosen = await showModalBottomSheet<ReceiptType>(
-      context: context,
-      showDragHandle: true,
-      useSafeArea: true,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text('Fiş / Fatura Ekle', style: Theme.of(ctx).textTheme.titleLarge),
-              const SizedBox(height: 6),
-              const Text('Hangi belge türünü eklemek istiyorsunuz?'),
-              const SizedBox(height: 12),
-              Card(
-                clipBehavior: Clip.antiAlias,
-                child: ListTile(
-                  leading: const Icon(Icons.receipt_outlined),
-                  title: const Text('Fiş Ekle (KDV\'siz)'),
-                  subtitle: const Text('KDV hesaplanmadan doğrudan tutar ve stok girişi'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.pop(ctx, ReceiptType.receipt),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Card(
-                clipBehavior: Clip.antiAlias,
-                child: ListTile(
-                  leading: const Icon(Icons.description_outlined),
-                  title: const Text('Fatura Ekle (KDV\'li)'),
-                  subtitle: const Text('KDV oranlarına (%0/%1/%10/%20) göre toplam KDV takibi'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.pop(ctx, ReceiptType.invoice),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (chosen == null || !mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => ReceiptStartScreen(initialDocType: chosen),
-      ),
-    );
-    if (mounted) await _load();
-  }
-
   @override
   Widget build(BuildContext context) {
     final inv = _invoiceVat;
     return Scaffold(
       appBar: AppBar(title: const Text('Fiş / Fatura')),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _addDocument,
-        icon: const Icon(Icons.add),
-        label: const Text('Fiş / Fatura Ekle'),
-      ),
       body: Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(

@@ -267,7 +267,7 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
                                   Money.format(s.netSubtotalKurus, withSymbol: true),
                                 ),
                                 _row(
-                                  'Toplam KDV',
+                                  'Toplam KDV (Kredi Kartı)',
                                   Money.format(s.totalVatKurus, withSymbol: true),
                                   bold: true,
                                 ),

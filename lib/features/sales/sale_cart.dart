@@ -152,7 +152,8 @@ class SaleCart extends ChangeNotifier {
     DateTime? now,
   }) {
     final saleId = _uuid.v4();
-    final subtotal = subtotalKurus;
+    final isCash = paymentMethod == PaymentMethod.cash;
+    final subtotal = isCash ? netSubtotalKurus : subtotalKurus;
     final sale = Sale(
       id: saleId,
       saleDate: now ?? TrustedClock.now(),
@@ -170,9 +171,9 @@ class SaleCart extends ChangeNotifier {
           quantity: l.quantity,
           isWeighted: l.isWeighted,
           unitPriceKurus: l.unitPriceKurus,
-          lineTotalKurus: l.lineTotalKurus,
-          vatRate: l.vatRate,
-          vatKurus: l.vatKurus,
+          lineTotalKurus: isCash ? l.netLineTotalKurus : l.lineTotalKurus,
+          vatRate: isCash ? 0 : l.vatRate,
+          vatKurus: isCash ? 0 : l.vatKurus,
         ),
     ];
     return (sale, items);
