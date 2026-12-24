@@ -30,6 +30,21 @@ void main() {
       expect(all.map((e) => e.product.barcode), ['0001', '0002']);
     });
 
+    test('Türkçe ı/i/İ/I, birleşik işaretler ve çok kelimeli arama sorunsuz eşleşir', () async {
+      await repo.insert(const Product(
+        barcode: '8680250143935',
+        name: 'H.P ANDIZ PEKMEZİ 300 GR',
+      ));
+      for (final q in ['andız', 'andiz', 'ANDIZ', 'ANDİZ', 'ANDI\u0307Z', 'andiz 300', 'pekmezı andiz']) {
+        final res = await repo.listAll(query: q);
+        expect(
+          res.map((e) => e.product.barcode),
+          contains('8680250143935'),
+          reason: 'Sorgu eşleşmeli: "$q"',
+        );
+      }
+    });
+
     test('güncelleme ad, fiyat, koli ve aktifliği değiştirir ama stoğa dokunmaz', () async {
       await db.db.rawUpdate('UPDATE products SET current_stock = 15 WHERE barcode = ?', ['0001']);
       await repo.update(const Product(

@@ -58,15 +58,20 @@ class ProductRepository {
     final scale = ScaleBarcode.tryParse(q);
     final effectiveBarcode = scale?.productKey ?? q;
     final folded = foldForSearch(q);
+    final tokens = folded.isEmpty
+        ? const <String>[]
+        : folded.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
     final rows = await _db.query(
       'products',
       where: includeInactive ? null : 'is_active = 1',
     );
     final matches = rows.map(Product.fromMap).where((p) {
       if (q.isEmpty) return true;
-      return p.barcode.contains(q) ||
-          (scale != null && p.barcode == effectiveBarcode) ||
-          foldForSearch(p.name).contains(folded);
+      if (p.barcode.contains(q) || (scale != null && p.barcode == effectiveBarcode)) {
+        return true;
+      }
+      final foldedName = foldForSearch(p.name);
+      return tokens.every((t) => foldedName.contains(t) || p.barcode.contains(t));
     }).toList()
       ..sort((a, b) {
         if (q.isNotEmpty) {

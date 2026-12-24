@@ -538,6 +538,7 @@ class _ProductNamePickerSheetState extends State<_ProductNamePickerSheet> {
   late final TextEditingController _ctrl = TextEditingController(text: widget.initialQuery);
   List<ProductSearchResult> _results = const [];
   bool _loading = true;
+  int _searchSeq = 0;
 
   @override
   void initState() {
@@ -552,9 +553,10 @@ class _ProductNamePickerSheetState extends State<_ProductNamePickerSheet> {
   }
 
   Future<void> _search(String q) async {
+    final seq = ++_searchSeq;
     setState(() => _loading = true);
     final res = await widget.repo.listAll(query: q, includeInactive: false, limit: 50);
-    if (!mounted) return;
+    if (!mounted || seq != _searchSeq) return;
     setState(() {
       _results = res;
       _loading = false;
