@@ -7,6 +7,7 @@ import '../../core/money.dart';
 import '../../core/scale_barcode.dart';
 import '../../core/trusted_clock.dart';
 import '../../data/sale_repository.dart';
+import '../../data/supabase_sync_service.dart';
 import '../../domain/models.dart';
 
 enum ReportPeriod { today, week, month }
@@ -60,6 +61,17 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
       _summary = summary;
       _loading = false;
     });
+  }
+
+  Future<void> _refreshWithSync() async {
+    SupabaseSyncService? sync;
+    try {
+      sync = context.read<SupabaseSyncService>();
+    } catch (_) {}
+    if (sync != null) {
+      await sync.trySyncOnRefresh();
+    }
+    if (mounted) await _load();
   }
 
   Future<void> _openCutoffSettings() async {
@@ -227,8 +239,9 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
               if (s != null)
                 Expanded(
                   child: RefreshIndicator(
-                    onRefresh: _load,
+                    onRefresh: _refreshWithSync,
                     child: ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
                       padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
                       children: [
                         Card(

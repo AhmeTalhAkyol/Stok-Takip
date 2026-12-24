@@ -189,6 +189,19 @@ class SupabaseSyncService extends ChangeNotifier {
     }
   }
 
+  /// Aşağı çekerek yenilemede (pull-to-refresh) çağrılır:
+  /// Supabase yapılandırılmışsa otomatik senkronize eder, internet yoksa sessizce geçer.
+  Future<SyncResult?> trySyncOnRefresh() async {
+    if (_syncing) return null;
+    final config = await loadConfig();
+    if (!config.isConfigured) return null;
+    try {
+      return await syncAll(config);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Çift yönlü senkronizasyon: önce yereldeki verileri buluta gönderir,
   /// ardından buluttaki güncel stok/katalog ve fişleri yerel veritabanına birleştirir.
   Future<SyncResult> syncAll(SupabaseConfig config) async {

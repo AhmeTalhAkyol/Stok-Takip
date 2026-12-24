@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../../core/money.dart';
 import '../../core/scale_barcode.dart';
 import '../../data/receipt_repository.dart';
+import '../../data/supabase_sync_service.dart';
 import '../../domain/models.dart';
 
 class ReceiptHistoryScreen extends StatefulWidget {
@@ -104,20 +105,40 @@ class _ReceiptHistoryScreenState extends State<ReceiptHistoryScreen> {
     );
   }
 
+  Future<void> _refreshWithSync() async {
+    SupabaseSyncService? sync;
+    try {
+      sync = context.read<SupabaseSyncService>();
+    } catch (_) {}
+    if (sync != null) {
+      await sync.trySyncOnRefresh();
+    }
+    if (mounted) await _load();
+  }
+
   Widget _buildBody() {
     if (!_loading && _items.isEmpty) {
       final hasQuery = _search.text.trim().isNotEmpty;
-      return Center(
-        child: Text(
-          hasQuery
-              ? '"${_search.text.trim()}" için fiş bulunamadı.'
-              : 'Henüz kaydedilmiş mal kabul fişi yok.',
+      final emptyMsg = hasQuery
+          ? '"${_search.text.trim()}" için fiş bulunamadı.'
+          : 'Henüz kaydedilmiş mal kabul fişi yok.';
+      return RefreshIndicator(
+        onRefresh: _refreshWithSync,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: [
+            SizedBox(
+              height: 300,
+              child: Center(child: Text(emptyMsg, textAlign: TextAlign.center)),
+            ),
+          ],
         ),
       );
     }
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: _refreshWithSync,
       child: ListView.separated(
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
         itemCount: _items.length,
         separatorBuilder: (_, _) => const SizedBox(height: 8),

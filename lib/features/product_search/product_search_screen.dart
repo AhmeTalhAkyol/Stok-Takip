@@ -10,6 +10,7 @@ import '../../core/money.dart';
 import '../../core/scale_barcode.dart';
 import '../../core/theme_controller.dart';
 import '../../data/product_repository.dart';
+import '../../data/supabase_sync_service.dart';
 import '../../domain/models.dart';
 import '../data_transfer/data_transfer_screen.dart';
 import 'product_edit_sheet.dart';
@@ -238,18 +239,39 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
     );
   }
 
+  Future<void> _refreshWithSync() async {
+    SupabaseSyncService? sync;
+    try {
+      sync = context.read<SupabaseSyncService>();
+    } catch (_) {}
+    if (sync != null) {
+      await sync.trySyncOnRefresh();
+    }
+    if (mounted) await _load();
+  }
+
   Widget _buildResults() {
     if (!_loading && _results.isEmpty) {
-      if (_query.isEmpty) {
-        return const Center(
-          child: Text('Henüz kayıtlı ürün yok. "Yeni Ürün" ile ekleyebilirsiniz.'),
-        );
-      }
-      return Center(child: Text('"$_query" için ürün bulunamadı.'));
+      final emptyMsg = _query.isEmpty
+          ? 'Henüz kayıtlı ürün yok. "Yeni Ürün" ile ekleyebilirsiniz.'
+          : '"$_query" için ürün bulunamadı.';
+      return RefreshIndicator(
+        onRefresh: _refreshWithSync,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: [
+            SizedBox(
+              height: 300,
+              child: Center(child: Text(emptyMsg, textAlign: TextAlign.center)),
+            ),
+          ],
+        ),
+      );
     }
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: _refreshWithSync,
       child: ListView.separated(
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(12, 4, 12, 88),
         itemCount: _results.length,
         separatorBuilder: (_, _) => const SizedBox(height: 8),

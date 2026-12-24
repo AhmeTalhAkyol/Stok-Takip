@@ -95,7 +95,7 @@ void main() {
       expect(find.text('Üstüne ekle'), findsOneWidget);
       await tester.tap(find.text('+6'));
       await tester.pump();
-      expect(find.text('Yeni toplam: 12 adet'), findsOneWidget);
+      expect(find.text('Yeni toplam: 12 ad.'), findsOneWidget);
       await tester.tap(find.text('Adedi güncelle'));
       await tester.pump();
       await tester.tap(find.text('Taslağa ekle'));
