@@ -832,9 +832,18 @@ class ProductTransferService {
 
       const uuid = Uuid();
       final nowIso = TrustedClock.now().toIso8601String();
+      final nowUtcIso = TrustedClock.now().toUtc().toIso8601String();
       for (final p in plan.products) {
         if (!existing.contains(p.barcode)) {
-          await txn.insert('products', p.toMap(), conflictAlgorithm: ConflictAlgorithm.abort);
+          await txn.insert(
+            'products',
+            {
+              ...p.toMap(),
+              'updated_at': nowUtcIso,
+              'is_dirty': 1,
+            },
+            conflictAlgorithm: ConflictAlgorithm.abort,
+          );
           // İçe aktarılan açılış stoğu Supabase senkronizasyonunda kaybolmasın diye
           // stock_adjustments hareketi olarak da kaydedilir.
           if (p.currentStock != 0) {
@@ -860,6 +869,8 @@ class ProductTransferService {
             'is_active': 1,
             if (plan.hasVatColumn) 'vat_rate': p.vatRate,
             if (plan.hasWeightedColumn) 'is_weighted': p.isWeighted ? 1 : 0,
+            'updated_at': nowUtcIso,
+            'is_dirty': 1,
           };
           await txn.update(
             'products',

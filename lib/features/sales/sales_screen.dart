@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:provider/provider.dart';
 
@@ -38,6 +39,7 @@ class _SalesScreenState extends State<SalesScreen> {
   );
   final _stabilizer = BarcodeStabilizer();
   final _cart = SaleCart();
+  final List<HeldCart> _heldCarts = [];
   final _manualController = TextEditingController();
   final _manualFocus = FocusNode();
 
@@ -338,6 +340,106 @@ class _SalesScreenState extends State<SalesScreen> {
     }
   }
 
+  void _holdCurrentCart() {
+    if (_cart.isEmpty) return;
+    final held = _cart.park();
+    setState(() => _heldCarts.insert(0, held));
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 2),
+          content: Text(
+            'Sepet beklemeye alındı (${held.totalPackageCount} ürün, '
+            '${Money.format(held.totalKurus, withSymbol: true)})',
+          ),
+        ),
+      );
+  }
+
+  Future<void> _openHeldCartsSheet() async {
+    if (_heldCarts.isEmpty) return;
+    await _scanner.pause();
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final theme = Theme.of(ctx);
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Bekleyen Sepetler (${_heldCarts.length})', style: theme.textTheme.titleLarge),
+                const SizedBox(height: 8),
+                if (_heldCarts.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Center(child: Text('Bekleyen sepet yok.')),
+                  )
+                else
+                  Flexible(
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: _heldCarts.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (_, i) {
+                        final h = _heldCarts[i];
+                        return ListTile(
+                          title: Text(h.previewLabel, maxLines: 1, overflow: TextOverflow.ellipsis),
+                          subtitle: Text(
+                            '${DateFormat('HH:mm').format(h.heldAt)}  •  '
+                            '${h.totalPackageCount} ürün  •  '
+                            '${Money.format(h.totalKurus, withSymbol: true)}',
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              FilledButton.tonal(
+                                onPressed: () {
+                                  setState(() {
+                                    _heldCarts.removeAt(i);
+                                    if (!_cart.isEmpty) {
+                                      _heldCarts.insert(0, _cart.park());
+                                    }
+                                    _cart.restore(h);
+                                  });
+                                  Navigator.pop(ctx);
+                                },
+                                child: const Text('Geri Al'),
+                              ),
+                              IconButton(
+                                tooltip: 'Sil',
+                                icon: const Icon(Icons.delete_outline),
+                                onPressed: () {
+                                  setState(() => _heldCarts.removeAt(i));
+                                  setSheetState(() {});
+                                  if (_heldCarts.isEmpty) Navigator.pop(ctx);
+                                },
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+    if (mounted && widget.isActive) {
+      _lastScanAt = DateTime.now();
+      _stabilizer.markResumed();
+      await _scanner.start();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 700;
@@ -345,6 +447,25 @@ class _SalesScreenState extends State<SalesScreen> {
       appBar: AppBar(
         title: const Text('Satış'),
         actions: [
+          if (_heldCarts.isNotEmpty)
+            IconButton(
+              tooltip: 'Bekleyen sepetler',
+              icon: Badge(
+                label: Text('${_heldCarts.length}'),
+                child: const Icon(Icons.shopping_basket_outlined),
+              ),
+              onPressed: _openHeldCartsSheet,
+            ),
+          ListenableBuilder(
+            listenable: _cart,
+            builder: (_, _) => _cart.isEmpty
+                ? const SizedBox.shrink()
+                : IconButton(
+                    tooltip: 'Sepeti beklet',
+                    icon: const Icon(Icons.pause_circle_outline),
+                    onPressed: _holdCurrentCart,
+                  ),
+          ),
           IconButton(
             tooltip: 'Fener',
             icon: const Icon(Icons.flashlight_on_outlined),

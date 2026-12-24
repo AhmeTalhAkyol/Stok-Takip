@@ -313,7 +313,12 @@ class SupabaseSyncService extends ChangeNotifier {
 
   Future<(int, int, int, int)> _push(SupabaseConfig config) async {
     await _reconcileOrphanLocalStock();
-    final products = await _appDb.db.query('products');
+    // Çoklu cihaz çakışma koruması: yalnızca yerelde yeni eklenen veya düzenlenen
+    // (is_dirty = 1 veya henüz sync edilmemiş updated_at IS NULL) ürünleri gönder.
+    final products = await _appDb.db.query(
+      'products',
+      where: 'is_dirty = 1 OR updated_at IS NULL',
+    );
     final receipts = await _appDb.db.query('receipts');
     final entries = await _appDb.db.query('stock_entries');
     final sales = await _appDb.db.query('sales');
@@ -323,6 +328,7 @@ class SupabaseSyncService extends ChangeNotifier {
     if (products.isNotEmpty) {
       // ÖNEMLİ: `current_stock` gönderilmez; bulutta stok yalnızca trigger + stock_entries
       // ile hesaplanır. Böylece birden fazla cihaz birbirinin stoğunu ezmez.
+      final nowUtc = TrustedClock.now().toUtc().toIso8601String();
       final body = [
         for (final p in products)
           {
@@ -336,6 +342,7 @@ class SupabaseSyncService extends ChangeNotifier {
             'vat_rate': (p['vat_rate'] as int?) ?? 1,
             'is_weighted': ((p['is_weighted'] as int?) ?? 0) == 1,
             'is_active': (p['is_active'] as int) == 1,
+            'updated_at': (p['updated_at'] as String?) ?? nowUtc,
           },
       ];
       await _postRows(
@@ -345,33 +352,93 @@ class SupabaseSyncService extends ChangeNotifier {
         body,
         resolution: 'merge-duplicates',
       );
+      await _appDb.db.transaction((txn) async {
+        for (final p in products) {
+          await txn.update(
+            'products',
+            {'is_dirty': 0, 'updated_at': (p['updated_at'] as String?) ?? nowUtc},
+            where: 'barcode = ?',
+            whereArgs: [p['barcode']],
+          );
+        }
+      });
     }
 
     if (receipts.isNotEmpty) {
-      final body = [
-        for (final r in receipts)
-          {
-            ...r,
+      final cleanReceipts = [for (final r in receipts) if (((r['is_dirty'] as int?) ?? 0) == 0) r];
+      final dirtyReceipts = [for (final r in receipts) if (((r['is_dirty'] as int?) ?? 0) == 1) r];
+      Map<String, Object?> mapReceipt(Map<String, Object?> r) => {
+            'id': r['id'],
+            'supplier_name': r['supplier_name'],
+            'receipt_no': r['receipt_no'],
             'receipt_date': DateTime.parse(r['receipt_date'] as String).toUtc().toIso8601String(),
-          },
-      ];
-      await _postRows(
-        config,
-        'receipts',
-        'id',
-        body,
-        resolution: 'ignore-duplicates',
-      );
+            'total_amount_kurus': r['total_amount_kurus'],
+            'doc_type': (r['doc_type'] as String?) ?? 'receipt',
+          };
+      if (cleanReceipts.isNotEmpty) {
+        await _postRows(
+          config,
+          'receipts',
+          'id',
+          [for (final r in cleanReceipts) mapReceipt(r)],
+          resolution: 'ignore-duplicates',
+        );
+      }
+      if (dirtyReceipts.isNotEmpty) {
+        await _postRows(
+          config,
+          'receipts',
+          'id',
+          [for (final r in dirtyReceipts) mapReceipt(r)],
+          resolution: 'merge-duplicates',
+        );
+        await _appDb.db.transaction((txn) async {
+          for (final r in dirtyReceipts) {
+            await txn.update('receipts', {'is_dirty': 0}, where: 'id = ?', whereArgs: [r['id']]);
+          }
+        });
+      }
     }
 
     if (entries.isNotEmpty) {
-      await _postRows(
-        config,
-        'stock_entries',
-        'id',
-        entries,
-        resolution: 'ignore-duplicates',
-      );
+      final cleanEntries = [for (final e in entries) if (((e['is_dirty'] as int?) ?? 0) == 0) e];
+      final dirtyEntries = [for (final e in entries) if (((e['is_dirty'] as int?) ?? 0) == 1) e];
+      Map<String, Object?> mapEntry(Map<String, Object?> e) => {
+            'id': e['id'],
+            'receipt_id': e['receipt_id'],
+            'barcode': e['barcode'],
+            'quantity': e['quantity'],
+            'unit_purchase_price_kurus': e['unit_purchase_price_kurus'],
+            'vat_rate': (e['vat_rate'] as int?) ?? 1,
+          };
+      if (cleanEntries.isNotEmpty) {
+        await _postRows(
+          config,
+          'stock_entries',
+          'id',
+          [for (final e in cleanEntries) mapEntry(e)],
+          resolution: 'ignore-duplicates',
+        );
+      }
+      if (dirtyEntries.isNotEmpty) {
+        await _postRows(
+          config,
+          'stock_entries',
+          'id',
+          [for (final e in dirtyEntries) mapEntry(e)],
+          resolution: 'merge-duplicates',
+        );
+        await _appDb.db.transaction((txn) async {
+          for (final e in dirtyEntries) {
+            await txn.update(
+              'stock_entries',
+              {'is_dirty': 0},
+              where: 'id = ?',
+              whereArgs: [e['id']],
+            );
+          }
+        });
+      }
     }
 
     if (sales.isNotEmpty) {
@@ -467,7 +534,7 @@ class SupabaseSyncService extends ChangeNotifier {
   Future<(int, int, int, int)> _pull(SupabaseConfig config) async {
     final products = await _fetchTable(
       config,
-      'products?select=barcode,name,selling_price_kurus,purchase_price_kurus,current_stock,pack_size,vat_rate,is_weighted,is_active&order=barcode.asc',
+      'products?select=barcode,name,selling_price_kurus,purchase_price_kurus,current_stock,pack_size,vat_rate,is_weighted,is_active,updated_at&order=barcode.asc',
     );
     final receipts = await _fetchTable(
       config,
@@ -491,7 +558,28 @@ class SupabaseSyncService extends ChangeNotifier {
     );
 
     await _appDb.db.transaction((txn) async {
+      // Yerelde henüz push edilmemiş (is_dirty = 1) ürünlerin barkodlarını koru.
+      final dirtyProductRows = await txn.query(
+        'products',
+        columns: ['barcode'],
+        where: 'is_dirty = 1',
+      );
+      final dirtyBarcodes = {for (final r in dirtyProductRows) r['barcode'] as String};
+      final fallbackUtc = TrustedClock.now().toUtc().toIso8601String();
+
       for (final p in products) {
+        final barcode = p['barcode'] as String;
+        final remoteStock = (p['current_stock'] as num).toInt();
+        if (dirtyBarcodes.contains(barcode)) {
+          // Yerel düzenleme henüz gönderilmemiş; yalnızca bulut stoğunu güncelle.
+          await txn.update(
+            'products',
+            {'current_stock': remoteStock},
+            where: 'barcode = ?',
+            whereArgs: [barcode],
+          );
+          continue;
+        }
         final isActiveRaw = p['is_active'];
         final isActiveInt =
             isActiveRaw is bool ? (isActiveRaw ? 1 : 0) : (isActiveRaw as int? ?? 1);
@@ -501,47 +589,60 @@ class SupabaseSyncService extends ChangeNotifier {
         await txn.insert(
           'products',
           {
-            'barcode': p['barcode'] as String,
+            'barcode': barcode,
             'name': p['name'] as String,
             'selling_price_kurus': (p['selling_price_kurus'] as num).toInt(),
             'purchase_price_kurus': (p['purchase_price_kurus'] as num?)?.toInt() ?? 0,
-            'current_stock': (p['current_stock'] as num).toInt(),
+            'current_stock': remoteStock,
             'pack_size': (p['pack_size'] as num?)?.toInt(),
             'vat_rate': (p['vat_rate'] as num?)?.toInt() ?? 1,
             'is_weighted': isWeightedInt,
             'is_active': isActiveInt,
+            'updated_at': (p['updated_at'] as String?) ?? fallbackUtc,
+            'is_dirty': 0,
           },
           conflictAlgorithm: ConflictAlgorithm.replace,
         );
       }
 
+      final dirtyReceiptRows = await txn.query('receipts', columns: ['id'], where: 'is_dirty = 1');
+      final dirtyReceiptIds = {for (final r in dirtyReceiptRows) r['id'] as String};
       for (final r in receipts) {
+        final id = r['id'] as String;
+        if (dirtyReceiptIds.contains(id)) continue;
         await txn.insert(
           'receipts',
           {
-            'id': r['id'] as String,
+            'id': id,
             'supplier_name': r['supplier_name'] as String,
             'receipt_no': r['receipt_no'] as String?,
             'receipt_date': DateTime.parse(r['receipt_date'] as String).toLocal().toIso8601String(),
             'total_amount_kurus': (r['total_amount_kurus'] as num).toInt(),
             'doc_type': (r['doc_type'] as String?) ?? 'receipt',
+            'is_dirty': 0,
           },
-          conflictAlgorithm: ConflictAlgorithm.ignore,
+          conflictAlgorithm: ConflictAlgorithm.replace,
         );
       }
 
+      final dirtyEntryRows =
+          await txn.query('stock_entries', columns: ['id'], where: 'is_dirty = 1');
+      final dirtyEntryIds = {for (final e in dirtyEntryRows) e['id'] as String};
       for (final e in entries) {
+        final id = e['id'] as String;
+        if (dirtyEntryIds.contains(id)) continue;
         await txn.insert(
           'stock_entries',
           {
-            'id': e['id'] as String,
+            'id': id,
             'receipt_id': e['receipt_id'] as String,
             'barcode': e['barcode'] as String,
             'quantity': (e['quantity'] as num).toInt(),
             'unit_purchase_price_kurus': (e['unit_purchase_price_kurus'] as num).toInt(),
             'vat_rate': (e['vat_rate'] as num?)?.toInt() ?? 1,
+            'is_dirty': 0,
           },
-          conflictAlgorithm: ConflictAlgorithm.ignore,
+          conflictAlgorithm: ConflictAlgorithm.replace,
         );
       }
 

@@ -340,4 +340,108 @@ void main() {
     expect((await products.getByBarcode('8690002222222'))!.currentStock, 7);
     expect(remoteAdjustments.length, 2);
   });
+
+  test('çoklu cihaz çakışma koruması: düzenlenmeyen ürünler tekrar push edilip bulutu ezmez',
+      () async {
+    var productPushCount = 0;
+    var remotePrice = 1000;
+
+    final mockClient = MockClient((request) async {
+      if (request.method == 'POST' && request.url.path.endsWith('/products')) {
+        productPushCount++;
+        final rows = (jsonDecode(request.body) as List).cast<Map<String, dynamic>>();
+        remotePrice = rows.single['selling_price_kurus'] as int;
+        return http.Response('', 201);
+      }
+      if (request.method == 'GET' && request.url.path.endsWith('/products')) {
+        return http.Response(
+          jsonEncode([
+            {
+              'barcode': '001',
+              'name': 'Ürün 1',
+              'selling_price_kurus': remotePrice,
+              'purchase_price_kurus': 500,
+              'current_stock': 0,
+              'pack_size': null,
+              'vat_rate': 1,
+              'is_weighted': false,
+              'is_active': true,
+              'updated_at': '2026-12-24T20:00:00Z',
+            },
+          ]),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return http.Response(jsonEncode([]), 200);
+    });
+
+    final sync = SupabaseSyncService(db, client: mockClient);
+    const cfg = SupabaseConfig(url: 'https://demo.supabase.co', anonKey: 'anon-123');
+
+    // 1. sync: buluttan ürün çekilir (is_dirty = 0)
+    await sync.syncAll(cfg);
+    expect(productPushCount, 0);
+    expect((await products.getByBarcode('001'))!.sellingPriceKurus, 1000);
+
+    // Başka cihaz bulutta fiyatı 1500 yaptı
+    remotePrice = 1500;
+
+    // 2. sync: yerel cihaz ürünü düzenlemediği için push etmez, 1500'ü temizce alır
+    await sync.syncAll(cfg);
+    expect(productPushCount, 0);
+    expect((await products.getByBarcode('001'))!.sellingPriceKurus, 1500);
+
+    // Şimdi yerel cihaz fiyatı 1800'e günceller -> is_dirty = 1 -> push edilir
+    await products.update(const Product(barcode: '001', name: 'Ürün 1', sellingPriceKurus: 1800));
+    await sync.syncAll(cfg);
+    expect(productPushCount, 1);
+    expect(remotePrice, 1800);
+  });
+
+  test('onaylanan fiş satırı düzeltilince stok farkı atomik yansır ve dirty satır merge-push edilir',
+      () async {
+    await products.insert(const Product(barcode: '001', name: 'Süt', sellingPriceKurus: 3000));
+    await receipts.confirmReceipt(
+      Receipt(
+        id: '11111111-1111-4111-8111-111111111111',
+        supplierName: 'Tedarikçi',
+        receiptDate: DateTime(2026, 12, 24),
+        totalAmountKurus: 10000,
+      ),
+      const [
+        StockEntry(
+          id: '22222222-2222-4222-8222-222222222222',
+          receiptId: '11111111-1111-4111-8111-111111111111',
+          barcode: '001',
+          quantity: 10,
+          unitPurchasePriceKurus: 1000,
+        ),
+      ],
+    );
+    expect((await products.getByBarcode('001'))!.currentStock, 10);
+
+    // Adedi 10 -> 7 olarak düzelt (-3 stok farkı)
+    await receipts.updateEntry(const StockEntry(
+      id: '22222222-2222-4222-8222-222222222222',
+      receiptId: '11111111-1111-4111-8111-111111111111',
+      barcode: '001',
+      quantity: 7,
+      unitPurchasePriceKurus: 1100,
+    ));
+    expect((await products.getByBarcode('001'))!.currentStock, 7);
+
+    // Başlık düzeltme
+    await receipts.updateReceiptHeader(Receipt(
+      id: '11111111-1111-4111-8111-111111111111',
+      supplierName: 'Tedarikçi Yeni',
+      receiptNo: 'F-99',
+      receiptDate: DateTime(2026, 12, 24),
+      totalAmountKurus: 7700,
+    ));
+    final summary = await receipts.getSummaryById('11111111-1111-4111-8111-111111111111');
+    expect(summary!.receipt.supplierName, 'Tedarikçi Yeni');
+    expect(summary.computedTotalKurus, 7700);
+    expect(summary.differenceKurus, 0);
+  });
 }

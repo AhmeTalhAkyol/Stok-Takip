@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:provider/provider.dart';
@@ -138,21 +139,51 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
         messenger.showSnackBar(SnackBar(content: Text('Ürün oluşturulamadı: $e')));
         return;
       }
-    } else if (product != null &&
-        ((draft.isInvoice && product.vatRate != result.vatRate) ||
-            product.isWeighted != result.isWeighted)) {
-      // Faturada KDV oranı veya kiloluk bilgisi değiştiyse ürün kartında da hatırla.
-      await repo.update(Product(
-        barcode: product.barcode,
-        name: product.name,
-        sellingPriceKurus: product.sellingPriceKurus,
-        purchasePriceKurus: product.purchasePriceKurus,
-        currentStock: product.currentStock,
-        packSize: product.packSize,
-        vatRate: draft.isInvoice ? result.vatRate : product.vatRate,
-        isWeighted: result.isWeighted,
-        isActive: product.isActive,
-      ));
+    } else if (product != null) {
+      final effectiveVatRate = draft.isInvoice ? result.vatRate : product.vatRate;
+      final prevGross = last?.unitPriceKurus ??
+          (product.purchasePriceKurus > 0 ? product.purchasePriceWithVatKurus : null);
+      final newGross = result.unitPriceKurus;
+      final newPurchaseNet = Money.netFromGross(newGross, effectiveVatRate);
+      var updatedSellingNet = product.sellingPriceKurus;
+
+      if (prevGross != null && prevGross > 0 && newGross != prevGross && mounted) {
+        final pickedSellGross = await _promptSellingPriceUpdate(
+          product: product,
+          prevGross: prevGross,
+          newGross: newGross,
+        );
+        if (pickedSellGross != null) {
+          updatedSellingNet = Money.netFromGross(pickedSellGross, effectiveVatRate);
+          if (mounted) {
+            messenger.showSnackBar(
+              SnackBar(
+                content: Text(
+                  '${product.name} satış fiyatı güncellendi: '
+                  '${Money.format(pickedSellGross, withSymbol: true)}${product.isWeighted ? '/kg' : ''}',
+                ),
+              ),
+            );
+          }
+        }
+      }
+
+      if (updatedSellingNet != product.sellingPriceKurus ||
+          newPurchaseNet != product.purchasePriceKurus ||
+          effectiveVatRate != product.vatRate ||
+          product.isWeighted != result.isWeighted) {
+        await repo.update(Product(
+          barcode: product.barcode,
+          name: product.name,
+          sellingPriceKurus: updatedSellingNet,
+          purchasePriceKurus: newPurchaseNet,
+          currentStock: product.currentStock,
+          packSize: product.packSize,
+          vatRate: effectiveVatRate,
+          isWeighted: result.isWeighted,
+          isActive: product.isActive,
+        ));
+      }
     }
     if (result.mergeMode == MergeMode.addOnTop && draft.lineFor(lookupBarcode) != null) {
       draft.addToLine(
@@ -172,6 +203,92 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
       ));
     }
   }
+  /// Alış fiyatı önceki alışa göre değiştiyse satış fiyatını güncelleme önerisi sunar.
+  /// Kullanıcı onaylarsa yeni KDV dahil satış fiyatını (kuruş), vazgeçerse `null` döner.
+  Future<int?> _promptSellingPriceUpdate({
+    required Product product,
+    required int prevGross,
+    required int newGross,
+  }) async {
+    final pct = (((newGross - prevGross) * 100) / prevGross).round();
+    final increased = newGross > prevGross;
+    final currentSellGross = product.sellingPriceWithVatKurus;
+    final suggestedGross = currentSellGross > 0
+        ? (((currentSellGross * newGross + prevGross ~/ 2) ~/ prevGross + 25) ~/ 50) * 50
+        : 0;
+    final ctrl = TextEditingController(
+      text: suggestedGross > 0 ? Money.format(suggestedGross) : '',
+    );
+    final unitSuffix = product.isWeighted ? '₺/kg' : '₺';
+
+    final res = await showDialog<int>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(
+              increased ? Icons.trending_up : Icons.trending_down,
+              color: increased
+                  ? Theme.of(ctx).colorScheme.error
+                  : Theme.of(ctx).colorScheme.primary,
+            ),
+            const SizedBox(width: 8),
+            const Expanded(child: Text('Alış Fiyatı Değişti')),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(product.name, style: Theme.of(ctx).textTheme.titleMedium),
+            const SizedBox(height: 6),
+            Text(
+              'Önceki alış: ${Money.format(prevGross, withSymbol: true)}${product.isWeighted ? '/kg' : ''}\n'
+              'Yeni alış: ${Money.format(newGross, withSymbol: true)}${product.isWeighted ? '/kg' : ''} '
+              '(${pct >= 0 ? '+' : ''}%$pct)',
+            ),
+            if (currentSellGross > 0) ...[
+              const SizedBox(height: 4),
+              Text(
+                'Mevcut satış (KDV dahil): '
+                '${Money.format(currentSellGross, withSymbol: true)}${product.isWeighted ? '/kg' : ''}',
+                style: Theme.of(ctx).textTheme.bodySmall,
+              ),
+            ],
+            const SizedBox(height: 12),
+            TextField(
+              controller: ctrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+              onTap: () => ctrl.selection =
+                  TextSelection(baseOffset: 0, extentOffset: ctrl.text.length),
+              decoration: InputDecoration(
+                labelText: 'Yeni satış fiyatı (KDV dahil)',
+                suffixText: unitSuffix,
+                border: const OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Aynı Kalsın'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final parsed = Money.parseToKurus(ctrl.text);
+              if (parsed != null && parsed >= 0) Navigator.pop(ctx, parsed);
+            },
+            child: const Text('Satış Fiyatını Güncelle'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    return res;
+  }
+
   /// Fiş onayı: dip toplam karşılaştırılır, sonra tek transaction ile kaydedilir.
   Future<void> _confirmReceipt() async {
     if (_busy) return;

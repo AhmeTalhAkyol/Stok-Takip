@@ -2,6 +2,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../core/scale_barcode.dart';
 import '../core/text_fold.dart';
+import '../core/trusted_clock.dart';
 import '../domain/models.dart';
 import 'app_database.dart';
 
@@ -16,12 +17,23 @@ class ProductRepository {
   }
 
   /// Yeni ürün ekler; barkod zaten varsa hata fırlatır.
-  Future<void> insert(Product product) =>
-      _db.insert('products', product.toMap(), conflictAlgorithm: ConflictAlgorithm.abort);
+  Future<void> insert(Product product) => _db.insert(
+        'products',
+        {
+          ...product.toMap(),
+          'updated_at': TrustedClock.now().toUtc().toIso8601String(),
+          'is_dirty': 1,
+        },
+        conflictAlgorithm: ConflictAlgorithm.abort,
+      );
 
   Future<void> update(Product product) => _db.update(
         'products',
-        product.toMap()..remove('current_stock'), // stok yalnızca fişle değişir
+        {
+          ...(product.toMap()..remove('current_stock')), // stok yalnızca fiş/satış/düzeltme ile değişir
+          'updated_at': TrustedClock.now().toUtc().toIso8601String(),
+          'is_dirty': 1,
+        },
         where: 'barcode = ?',
         whereArgs: [product.barcode],
       );

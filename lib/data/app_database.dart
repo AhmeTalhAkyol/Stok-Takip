@@ -5,7 +5,7 @@ class AppDatabase {
   AppDatabase._(this.db);
   final Database db;
 
-  static const _version = 8;
+  static const _version = 9;
 
   /// [path] verilmezse uygulamanın veritabanı klasörü kullanılır.
   /// Testlerde [inMemoryDatabasePath] verilebilir.
@@ -51,6 +51,14 @@ class AppDatabase {
         if (oldV < 8) {
           await _createStockAdjustmentsTable(db);
         }
+        if (oldV < 9) {
+          await db.execute('ALTER TABLE products ADD COLUMN updated_at TEXT');
+          await db.execute('ALTER TABLE products ADD COLUMN is_dirty INTEGER NOT NULL DEFAULT 0');
+          await db.execute('ALTER TABLE receipts ADD COLUMN is_dirty INTEGER NOT NULL DEFAULT 0');
+          await db.execute(
+            'ALTER TABLE stock_entries ADD COLUMN is_dirty INTEGER NOT NULL DEFAULT 0',
+          );
+        }
       },
     );
     return AppDatabase._(db);
@@ -67,7 +75,9 @@ class AppDatabase {
         pack_size INTEGER,
         vat_rate INTEGER NOT NULL DEFAULT 1,
         is_weighted INTEGER NOT NULL DEFAULT 0,
-        is_active INTEGER NOT NULL DEFAULT 1
+        is_active INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT,
+        is_dirty INTEGER NOT NULL DEFAULT 0
       )''');
     await db.execute('CREATE INDEX idx_products_name ON products(name COLLATE NOCASE)');
 
@@ -78,7 +88,8 @@ class AppDatabase {
         receipt_no TEXT,
         receipt_date TEXT NOT NULL,
         total_amount_kurus INTEGER NOT NULL,
-        doc_type TEXT NOT NULL DEFAULT 'receipt'
+        doc_type TEXT NOT NULL DEFAULT 'receipt',
+        is_dirty INTEGER NOT NULL DEFAULT 0
       )''');
 
     await db.execute('''
@@ -88,7 +99,8 @@ class AppDatabase {
         barcode TEXT NOT NULL REFERENCES products(barcode),
         quantity INTEGER NOT NULL,
         unit_purchase_price_kurus INTEGER NOT NULL,
-        vat_rate INTEGER NOT NULL DEFAULT 1
+        vat_rate INTEGER NOT NULL DEFAULT 1,
+        is_dirty INTEGER NOT NULL DEFAULT 0
       )''');
     await db.execute('CREATE INDEX idx_entries_barcode ON stock_entries(barcode)');
     await db.execute('CREATE INDEX idx_entries_receipt ON stock_entries(receipt_id)');

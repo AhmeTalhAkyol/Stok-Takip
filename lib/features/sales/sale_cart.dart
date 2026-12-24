@@ -41,6 +41,38 @@ class SaleCartLine {
 
   /// KDV dahil satır toplamı (müşterinin ödeyeceği tutar, kuruş).
   int get lineTotalKurus => netLineTotalKurus + vatKurus;
+
+  SaleCartLine clone() => SaleCartLine(
+        lineId: lineId,
+        barcode: barcode,
+        productName: productName,
+        isWeighted: isWeighted,
+        quantity: quantity,
+        unitPriceKurus: unitPriceKurus,
+        vatRate: vatRate,
+      );
+}
+
+/// Askıya alınmış (bekletilen) satış sepeti.
+class HeldCart {
+  HeldCart({
+    required this.id,
+    required this.heldAt,
+    required this.lines,
+    required this.totalKurus,
+    required this.totalPackageCount,
+  });
+
+  final String id;
+  final DateTime heldAt;
+  final List<SaleCartLine> lines;
+  final int totalKurus;
+  final int totalPackageCount;
+
+  String get previewLabel {
+    final names = lines.map((l) => l.productName).take(2).join(', ');
+    return lines.length > 2 ? '$names +${lines.length - 2}' : names;
+  }
 }
 
 class SaleCart extends ChangeNotifier {
@@ -143,6 +175,28 @@ class SaleCart extends ChangeNotifier {
 
   void clear() {
     _lines.clear();
+    notifyListeners();
+  }
+
+  /// Mevcut sepeti beklemeye alır (kopyasını döndürür) ve aktif sepeti temizler.
+  HeldCart park({DateTime? now}) {
+    final held = HeldCart(
+      id: _uuid.v4(),
+      heldAt: now ?? TrustedClock.now(),
+      lines: [for (final l in _lines) l.clone()],
+      totalKurus: subtotalKurus,
+      totalPackageCount: totalPackageCount,
+    );
+    _lines.clear();
+    notifyListeners();
+    return held;
+  }
+
+  /// Bekletilen sepeti aktif sepete geri yükler.
+  void restore(HeldCart held) {
+    _lines
+      ..clear()
+      ..addAll(held.lines.map((l) => l.clone()));
     notifyListeners();
   }
 

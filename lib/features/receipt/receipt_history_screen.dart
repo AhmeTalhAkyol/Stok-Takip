@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
@@ -8,6 +9,7 @@ import '../../core/money.dart';
 import '../../core/scale_barcode.dart';
 import '../../core/trusted_clock.dart';
 import '../../data/receipt_repository.dart';
+import '../../data/supabase_sync_service.dart';
 import '../../domain/models.dart';
 
 enum _DocFilter { all, receipt, invoice }
@@ -258,11 +260,16 @@ class _ReceiptHistoryScreenState extends State<ReceiptHistoryScreen> {
           final summary = _items[i];
           return _ReceiptCard(
             summary: summary,
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => ReceiptDetailScreen(summary: summary),
-              ),
-            ),
+            onTap: () async {
+              final changed = await Navigator.of(context).push<bool>(
+                MaterialPageRoute(
+                  builder: (_) => ReceiptDetailScreen(summary: summary),
+                ),
+              );
+              if (changed == true && mounted) {
+                await _load();
+              }
+            },
           );
         },
       ),
@@ -414,23 +421,293 @@ class ReceiptDetailScreen extends StatefulWidget {
 }
 
 class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
+  late ReceiptSummary _summary = widget.summary;
   late Future<List<ReceiptEntryDetail>> _future;
+  bool _changed = false;
 
   @override
   void initState() {
     super.initState();
-    _future = context.read<ReceiptRepository>().getEntries(widget.summary.receipt.id);
+    _future = context.read<ReceiptRepository>().getEntries(_summary.receipt.id);
+  }
+
+  void _triggerAutoSync() {
+    try {
+      context.read<SupabaseSyncService>().tryAutoSync();
+    } catch (_) {}
+  }
+
+  Future<void> _reload() async {
+    final repo = context.read<ReceiptRepository>();
+    final updated = await repo.getSummaryById(_summary.receipt.id);
+    if (!mounted) return;
+    setState(() {
+      if (updated != null) _summary = updated;
+      _future = repo.getEntries(_summary.receipt.id);
+    });
+  }
+
+  Future<void> _editHeader() async {
+    final r = _summary.receipt;
+    final repo = context.read<ReceiptRepository>();
+    final messenger = ScaffoldMessenger.of(context);
+    final supplierCtrl = TextEditingController(text: r.supplierName);
+    final noCtrl = TextEditingController(text: r.receiptNo ?? '');
+    final totalCtrl = TextEditingController(text: Money.format(r.totalAmountKurus));
+    var date = r.receiptDate;
+    var docType = r.docType;
+
+    final saved = await showDialog<Receipt>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Belge Bilgilerini Düzenle'),
+          content: SingleChildScrollView(
+            child: SizedBox(
+              width: 400,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SegmentedButton<ReceiptType>(
+                    segments: const [
+                      ButtonSegment(value: ReceiptType.receipt, label: Text('Fiş (KDV\'siz)')),
+                      ButtonSegment(value: ReceiptType.invoice, label: Text('Fatura (KDV\'li)')),
+                    ],
+                    selected: {docType},
+                    onSelectionChanged: (s) => setDialogState(() => docType = s.first),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: supplierCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Tedarikçi *',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  InkWell(
+                    onTap: () async {
+                      final picked = await showDatePicker(
+                        context: ctx,
+                        initialDate: date,
+                        firstDate: DateTime(2000),
+                        lastDate: TrustedClock.now().add(const Duration(days: 365)),
+                      );
+                      if (picked != null) setDialogState(() => date = picked);
+                    },
+                    child: InputDecorator(
+                      decoration: const InputDecoration(
+                        labelText: 'Tarih',
+                        border: OutlineInputBorder(),
+                      ),
+                      child: Text(DateFormat('dd.MM.yyyy').format(date)),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: noCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Belge no (opsiyonel)',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: totalCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+                    decoration: const InputDecoration(
+                      labelText: 'Dip toplam (₺)',
+                      suffixText: '₺',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Vazgeç')),
+            FilledButton(
+              onPressed: () {
+                final sup = supplierCtrl.text.trim();
+                final total = Money.parseToKurus(totalCtrl.text);
+                if (sup.isEmpty || total == null || total < 0) return;
+                final no = noCtrl.text.trim();
+                Navigator.pop(
+                  ctx,
+                  Receipt(
+                    id: r.id,
+                    supplierName: sup,
+                    receiptNo: no.isEmpty ? null : no,
+                    receiptDate: date,
+                    totalAmountKurus: total,
+                    docType: docType,
+                  ),
+                );
+              },
+              child: const Text('Kaydet'),
+            ),
+          ],
+        ),
+      ),
+    );
+    supplierCtrl.dispose();
+    noCtrl.dispose();
+    totalCtrl.dispose();
+
+    if (saved == null || !mounted) return;
+    await repo.updateReceiptHeader(saved);
+    _changed = true;
+    _triggerAutoSync();
+    await _reload();
+    messenger.showSnackBar(const SnackBar(content: Text('Belge bilgileri güncellendi.')));
+  }
+
+  Future<void> _editEntry(ReceiptEntryDetail item) async {
+    final e = item.entry;
+    final r = _summary.receipt;
+    final repo = context.read<ReceiptRepository>();
+    final messenger = ScaffoldMessenger.of(context);
+    final qtyCtrl = TextEditingController(
+      text: ScaleBarcode.formatQuantity(e.quantity, isWeighted: item.isWeighted, withUnit: false),
+    );
+    final priceCtrl = TextEditingController(text: Money.format(e.unitPurchasePriceKurus));
+    var vatRate = r.isInvoice ? e.vatRate : 0;
+
+    final updated = await showDialog<StockEntry>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final parsedQty = item.isWeighted
+              ? ScaleBarcode.parseKgToGrams(qtyCtrl.text)
+              : int.tryParse(qtyCtrl.text.trim());
+          final delta = parsedQty == null ? null : parsedQty - e.quantity;
+          return AlertDialog(
+            title: Text(item.productName),
+            content: SingleChildScrollView(
+              child: SizedBox(
+                width: 400,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(
+                      controller: qtyCtrl,
+                      autofocus: true,
+                      keyboardType: item.isWeighted
+                          ? const TextInputType.numberWithOptions(decimal: true)
+                          : TextInputType.number,
+                      inputFormatters: [
+                        item.isWeighted
+                            ? FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))
+                            : FilteringTextInputFormatter.digitsOnly,
+                      ],
+                      onChanged: (_) => setDialogState(() {}),
+                      decoration: InputDecoration(
+                        labelText: item.isWeighted ? 'Ağırlık (kg)' : 'Adet',
+                        suffixText: item.isWeighted ? 'kg' : 'ad.',
+                        border: const OutlineInputBorder(),
+                        helperText: delta != null && delta != 0
+                            ? 'Stok farkı: ${delta > 0 ? '+' : ''}'
+                                '${ScaleBarcode.formatQuantity(delta, isWeighted: item.isWeighted)}'
+                            : null,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: priceCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+                      decoration: InputDecoration(
+                        labelText: item.isWeighted
+                            ? 'Kg alış fiyatı (KDV dahil)'
+                            : 'Birim alış fiyatı (KDV dahil)',
+                        suffixText: item.isWeighted ? '₺/kg' : '₺',
+                        border: const OutlineInputBorder(),
+                      ),
+                    ),
+                    if (r.isInvoice) ...[
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 6,
+                        children: [
+                          for (final rate in Product.supportedVatRates)
+                            ChoiceChip(
+                              label: Text('%$rate'),
+                              selected: vatRate == rate,
+                              onSelected: (_) => setDialogState(() => vatRate = rate),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Vazgeç')),
+              FilledButton(
+                onPressed: () {
+                  final q = item.isWeighted
+                      ? ScaleBarcode.parseKgToGrams(qtyCtrl.text)
+                      : int.tryParse(qtyCtrl.text.trim());
+                  final p = Money.parseToKurus(priceCtrl.text);
+                  if (q == null || q <= 0 || p == null || p < 0) return;
+                  Navigator.pop(
+                    ctx,
+                    StockEntry(
+                      id: e.id,
+                      receiptId: e.receiptId,
+                      barcode: e.barcode,
+                      quantity: q,
+                      unitPurchasePriceKurus: p,
+                      vatRate: r.isInvoice ? vatRate : 0,
+                    ),
+                  );
+                },
+                child: const Text('Düzelt'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    qtyCtrl.dispose();
+    priceCtrl.dispose();
+
+    if (updated == null || !mounted) return;
+    await repo.updateEntry(updated);
+    _changed = true;
+    _triggerAutoSync();
+    await _reload();
+    messenger.showSnackBar(const SnackBar(content: Text('Satır ve stok güncellendi.')));
   }
 
   @override
   Widget build(BuildContext context) {
-    final summary = widget.summary;
+    final summary = _summary;
     final r = summary.receipt;
     final theme = Theme.of(context);
     final diff = summary.differenceKurus;
 
-    return Scaffold(
-      appBar: AppBar(title: Text('${r.docType.label}: ${r.supplierName}')),
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) Navigator.of(context).pop(_changed);
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text('${r.docType.label}: ${r.supplierName}'),
+          actions: [
+            IconButton(
+              tooltip: 'Belge bilgilerini düzenle',
+              icon: const Icon(Icons.edit_outlined),
+              onPressed: _editHeader,
+            ),
+          ],
+        ),
       body: Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
@@ -506,6 +783,7 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
                               final e = item.entry;
                               final vat = r.isInvoice ? e.vatFor(isWeighted: item.isWeighted) : 0;
                               return ListTile(
+                                onTap: () => _editEntry(item),
                                 title: Text(item.productName),
                                 subtitle: Text(
                                   '${e.barcode}  •  '
@@ -514,12 +792,19 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
                                   '${item.isWeighted ? '/kg' : ''}'
                                   '${r.isInvoice && e.vatRate > 0 ? '  •  KDV %${e.vatRate} (${Money.format(vat, withSymbol: true)})' : ''}',
                                 ),
-                                trailing: Text(
-                                  Money.format(
-                                    e.lineTotalFor(isWeighted: item.isWeighted),
-                                    withSymbol: true,
-                                  ),
-                                  style: theme.textTheme.titleSmall,
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      Money.format(
+                                        e.lineTotalFor(isWeighted: item.isWeighted),
+                                        withSymbol: true,
+                                      ),
+                                      style: theme.textTheme.titleSmall,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    const Icon(Icons.edit_outlined, size: 16),
+                                  ],
                                 ),
                               );
                             },
@@ -584,6 +869,7 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
             ],
           ),
         ),
+      ),
       ),
     );
   }

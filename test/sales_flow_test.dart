@@ -232,4 +232,27 @@ void main() {
 
     expect(result!.finalTotalKurus, 4500);
   });
+
+  test('SaleCart.park ve restore sepeti beklemeye alıp kayıpsız geri yükler', () {
+    const p1 = Product(barcode: '111', name: 'Kekik', sellingPriceKurus: 2000, vatRate: 1);
+    const p2 = Product(barcode: '222', name: 'Nane', sellingPriceKurus: 1500, vatRate: 1);
+    final cart = SaleCart()
+      ..addUnitProduct(p1)
+      ..addUnitProduct(p1);
+    final expectedTotal = cart.subtotalKurus;
+
+    final held = cart.park(now: DateTime(2026, 12, 24, 14, 15));
+    expect(cart.isEmpty, true);
+    expect(held.totalPackageCount, 2);
+    expect(held.totalKurus, expectedTotal);
+
+    cart.addUnitProduct(p2);
+    expect(cart.lineCount, 1);
+
+    cart.restore(held);
+    expect(cart.lineCount, 1);
+    expect(cart.totalPackageCount, 2);
+    expect(cart.subtotalKurus, expectedTotal);
+    expect(cart.lines.single.barcode, '111');
+  });
 }

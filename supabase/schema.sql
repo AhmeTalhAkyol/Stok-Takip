@@ -53,6 +53,12 @@ begin
            updated_at = now()
      where barcode = new.barcode;
     return new;
+  elsif (tg_op = 'UPDATE') then
+    update public.products
+       set current_stock = current_stock + (new.quantity - old.quantity),
+           updated_at = now()
+     where barcode = new.barcode;
+    return new;
   elsif (tg_op = 'DELETE') then
     update public.products
        set current_stock = current_stock - old.quantity,
@@ -66,7 +72,7 @@ $$;
 
 drop trigger if exists trg_stock_entries_delta on public.stock_entries;
 create trigger trg_stock_entries_delta
-after insert or delete on public.stock_entries
+after insert or update or delete on public.stock_entries
 for each row execute function public.apply_stock_entry_delta();
 
 -- Not: Kapalı ekip/test kullanımında hızlı başlamak için RLS kapalı bırakılabilir;

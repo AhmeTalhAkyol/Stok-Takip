@@ -218,4 +218,84 @@ class ReceiptRepository {
         ),
     ];
   }
+
+  /// Onaylanmış fiş/faturanın başlık bilgilerini (tedarikçi, tarih, no, tür, dip toplam) günceller.
+  Future<void> updateReceiptHeader(Receipt updated) async {
+    await _appDb.db.transaction((txn) async {
+      final count = await txn.update(
+        'receipts',
+        {
+          'supplier_name': updated.supplierName,
+          'receipt_no': updated.receiptNo,
+          'receipt_date': updated.receiptDate.toIso8601String(),
+          'total_amount_kurus': updated.totalAmountKurus,
+          'doc_type': updated.docType.dbValue,
+          'is_dirty': 1,
+        },
+        where: 'id = ?',
+        whereArgs: [updated.id],
+      );
+      if (count != 1) {
+        throw StateError('Belge bulunamadı: ${updated.id}');
+      }
+      if (!updated.isInvoice) {
+        await txn.update(
+          'stock_entries',
+          {'vat_rate': 0, 'is_dirty': 1},
+          where: 'receipt_id = ? AND vat_rate != 0',
+          whereArgs: [updated.id],
+        );
+      }
+    });
+  }
+
+  /// Onaylanmış fiş/faturadaki bir satırı düzeltir ve miktar farkını atomik olarak stoğa yansıtır.
+  Future<void> updateEntry(StockEntry updated) async {
+    if (updated.quantity <= 0) {
+      throw ArgumentError('Miktar 0\'dan büyük olmalıdır.');
+    }
+    await _appDb.db.transaction((txn) async {
+      final existingRows = await txn.query(
+        'stock_entries',
+        where: 'id = ?',
+        whereArgs: [updated.id],
+      );
+      if (existingRows.isEmpty) {
+        throw StateError('Satır bulunamadı: ${updated.id}');
+      }
+      final oldQty = (existingRows.first['quantity'] as num).toInt();
+      final barcode = existingRows.first['barcode'] as String;
+      final delta = updated.quantity - oldQty;
+
+      await txn.update(
+        'stock_entries',
+        {
+          'quantity': updated.quantity,
+          'unit_purchase_price_kurus': updated.unitPurchasePriceKurus,
+          'vat_rate': updated.vatRate,
+          'is_dirty': 1,
+        },
+        where: 'id = ?',
+        whereArgs: [updated.id],
+      );
+      if (delta != 0) {
+        final prodCount = await txn.rawUpdate(
+          'UPDATE products SET current_stock = current_stock + ? WHERE barcode = ?',
+          [delta, barcode],
+        );
+        if (prodCount != 1) {
+          throw StateError('Ürün bulunamadı: $barcode');
+        }
+      }
+    });
+  }
+
+  /// Tek bir belgenin güncel özet bilgisini döndürür.
+  Future<ReceiptSummary?> getSummaryById(String receiptId) async {
+    final all = await listReceipts(limit: 10000);
+    for (final s in all) {
+      if (s.receipt.id == receiptId) return s;
+    }
+    return null;
+  }
 }

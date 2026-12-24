@@ -15,6 +15,8 @@ import '../../domain/models.dart';
 import '../data_transfer/data_transfer_screen.dart';
 import 'product_edit_sheet.dart';
 
+enum _StockFilter { all, outOfStock, lowStock }
+
 class ProductSearchScreen extends StatefulWidget {
   const ProductSearchScreen({super.key, this.refreshTick = 0});
 
@@ -32,8 +34,12 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
   List<ProductSearchResult> _results = [];
   String _query = '';
   bool _includeInactive = false;
+  _StockFilter _stockFilter = _StockFilter.all;
   bool _loading = true;
   int _loadSeq = 0;
+
+  static bool _isOutOfStock(Product p) => p.currentStock <= 0;
+  static bool _isLowStock(Product p) => p.currentStock <= (p.isWeighted ? 1000 : 5);
 
   @override
   void initState() {
@@ -78,9 +84,16 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
     setState(() => _loading = true);
     final res = await repo.listAll(query: q, includeInactive: _includeInactive);
     if (!mounted || seq != _loadSeq) return;
+    final filtered = switch (_stockFilter) {
+      _StockFilter.all => res,
+      _StockFilter.outOfStock => res.where((r) => _isOutOfStock(r.product)).toList()
+        ..sort((a, b) => a.product.currentStock.compareTo(b.product.currentStock)),
+      _StockFilter.lowStock => res.where((r) => _isLowStock(r.product)).toList()
+        ..sort((a, b) => a.product.currentStock.compareTo(b.product.currentStock)),
+    };
     setState(() {
       _query = q;
-      _results = res;
+      _results = filtered;
       _loading = false;
     });
   }
@@ -228,14 +241,50 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
                       '${_results.length} ürün',
                       style: Theme.of(context).textTheme.labelMedium,
                     ),
-                    const Spacer(),
-                    FilterChip(
-                      label: const Text('Pasifleri göster'),
-                      selected: _includeInactive,
-                      onSelected: (v) {
-                        setState(() => _includeInactive = v);
-                        _load();
-                      },
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            ChoiceChip(
+                              label: const Text('Tümü'),
+                              selected: _stockFilter == _StockFilter.all,
+                              onSelected: (_) {
+                                setState(() => _stockFilter = _StockFilter.all);
+                                _load();
+                              },
+                            ),
+                            const SizedBox(width: 6),
+                            ChoiceChip(
+                              label: const Text('Bitenler'),
+                              selected: _stockFilter == _StockFilter.outOfStock,
+                              onSelected: (_) {
+                                setState(() => _stockFilter = _StockFilter.outOfStock);
+                                _load();
+                              },
+                            ),
+                            const SizedBox(width: 6),
+                            ChoiceChip(
+                              label: const Text('Azalanlar'),
+                              selected: _stockFilter == _StockFilter.lowStock,
+                              onSelected: (_) {
+                                setState(() => _stockFilter = _StockFilter.lowStock);
+                                _load();
+                              },
+                            ),
+                            const SizedBox(width: 6),
+                            FilterChip(
+                              label: const Text('Pasifler'),
+                              selected: _includeInactive,
+                              onSelected: (v) {
+                                setState(() => _includeInactive = v);
+                                _load();
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -355,6 +404,11 @@ class _ProductCard extends StatelessWidget {
                   _Info(
                     label: 'Mevcut stok',
                     value: ScaleBarcode.formatQuantity(p.currentStock, isWeighted: p.isWeighted),
+                    valueColor: p.currentStock <= 0
+                        ? theme.colorScheme.error
+                        : (p.currentStock <= (p.isWeighted ? 1000 : 5)
+                            ? theme.colorScheme.tertiary
+                            : null),
                   ),
                 ],
               ),
@@ -393,9 +447,10 @@ class _ProductCard extends StatelessWidget {
 }
 
 class _Info extends StatelessWidget {
-  const _Info({required this.label, required this.value});
+  const _Info({required this.label, required this.value, this.valueColor});
   final String label;
   final String value;
+  final Color? valueColor;
 
   @override
   Widget build(BuildContext context) {
@@ -405,7 +460,7 @@ class _Info extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(label, style: theme.textTheme.labelSmall),
-          Text(value, style: theme.textTheme.titleSmall),
+          Text(value, style: theme.textTheme.titleSmall?.copyWith(color: valueColor)),
         ],
       ),
     );
