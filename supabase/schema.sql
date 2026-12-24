@@ -126,3 +126,13 @@ alter table public.receipts disable row level security;
 alter table public.stock_entries disable row level security;
 alter table public.sales disable row level security;
 alter table public.sale_items disable row level security;
+
+-- Veritabanını yanlışlıkla veya API üzerinden silinmekten koru:
+-- İstemci (anon/authenticated) ekleme, güncelleme ve okuma yapabilir; DELETE/TRUNCATE yasaktır.
+revoke delete, truncate on
+  public.products,
+  public.receipts,
+  public.stock_entries,
+  public.sales,
+  public.sale_items
+from anon, authenticated;

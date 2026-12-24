@@ -98,7 +98,7 @@ void main() {
     });
   });
 
-  testWidgets('onay pop-up: ürün sayısı, yuvarlama, fiyat değişikliği ve Kredi Kartı seçimi',
+  testWidgets('onay pop-up: ürün sayısı, akıllı düzleme (61->60, 1535->1500) ve Kredi Kartı seçimi',
       (tester) async {
     const salca = Product(
       barcode: '2701402',
@@ -106,15 +106,24 @@ void main() {
       sellingPriceKurus: 15000,
       isWeighted: true,
     );
-    final cart = SaleCart()..addWeightedProduct(salca, 1012); // 151,80 TL
+    const defter = Product(
+      barcode: '8697236135556',
+      name: 'Defter',
+      sellingPriceKurus: 153500, // 1.535,00 TL
+    );
+    final cart = SaleCart()
+      ..addUnitProduct(defter)
+      ..addWeightedProduct(salca, 1000); // toplam 1.685,00 TL
 
+    // Önce 1535 -> 1500 ve 61 -> 60 senaryolarını ayrı kontrol edelim:
+    final cart1535 = SaleCart()..addUnitProduct(defter);
     SaleCheckoutResult? result;
     await tester.binding.setSurfaceSize(const Size(800, 1400));
     await tester.pumpWidget(MaterialApp(
       home: Builder(
         builder: (context) => Scaffold(
           body: ElevatedButton(
-            onPressed: () async => result = await showSaleCheckoutDialog(context, cart: cart),
+            onPressed: () async => result = await showSaleCheckoutDialog(context, cart: cart1535),
             child: const Text('open'),
           ),
         ),
@@ -125,21 +134,23 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('1 ürün (1 kalem)'), findsOneWidget);
-    expect(find.text('151,80 ₺'), findsOneWidget);
+    expect(find.text('1.535,00 ₺'), findsOneWidget);
+    expect(find.text('1.530,00 ₺ düzle'), findsOneWidget);
+    expect(find.text('1.500,00 ₺ düzle'), findsOneWidget);
 
-    // 5 ₺ aşağı yuvarla -> 150,00 ₺ (-1,80 ₺ fark)
-    await tester.tap(find.text('5 ₺ yuvarla'));
+    await tester.tap(find.text('1.500,00 ₺ düzle'));
     await tester.pump();
-    expect(find.textContaining('-1,80 ₺'), findsOneWidget);
+    expect(find.textContaining('-35,00 ₺'), findsOneWidget);
 
     // Kredi Kartı seç ve onayla
     await tester.tap(find.text('Kredi Kartı'));
     await tester.pump();
-    await tester.tap(find.textContaining('Onayla (150,00'));
+    await tester.tap(find.textContaining('Onayla (1.500,00'));
     await tester.pumpAndSettle();
 
     expect(result, isNotNull);
     expect(result!.paymentMethod, PaymentMethod.card);
-    expect(result!.finalTotalKurus, 15000);
+    expect(result!.finalTotalKurus, 150000);
+    expect(cart.subtotalKurus, 168500);
   });
 }

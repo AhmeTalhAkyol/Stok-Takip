@@ -62,11 +62,22 @@ class _SaleCheckoutDialogState extends State<SaleCheckoutDialog> {
     _finalPrice.selection = TextSelection.collapsed(offset: _finalPrice.text.length);
   }
 
-  /// Aşağı yuvarlama: [stepKurus] ör. 100 (1 ₺), 500 (5 ₺), 1000 (10 ₺).
-  void _roundDownTo(int stepKurus) {
-    final current = _parsedFinal ?? _subtotal;
-    final rounded = (current ~/ stepKurus) * stepKurus;
-    _setFinalKurus(rounded);
+  /// Liste toplamına göre akıllı "düzleme" hedef tutarları üretir.
+  /// Örn: 61,00 ₺ -> [60,00 ₺]; 1.535,00 ₺ -> [1.530,00 ₺, 1.500,00 ₺].
+  List<int> _flattenTargets() {
+    if (_subtotal <= 0) return const [];
+    const steps = [100, 500, 1000, 5000, 10000]; // 1, 5, 10, 50, 100 ₺
+    final targets = <int>{};
+    for (final s in steps) {
+      if (s >= _subtotal) continue;
+      final t = (_subtotal ~/ s) * s;
+      // %20'den fazla indirim yapan aşırı hedefleri gösterme (ör. 61 -> 50 olmasın)
+      if (t > 0 && t < _subtotal && (_subtotal - t) * 5 <= _subtotal) {
+        targets.add(t);
+      }
+    }
+    final sorted = targets.toList()..sort((a, b) => b.compareTo(a));
+    return sorted.take(4).toList();
   }
 
   @override
@@ -137,29 +148,23 @@ class _SaleCheckoutDialogState extends State<SaleCheckoutDialog> {
                 ),
               ),
               const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  ActionChip(
-                    label: const Text('1 ₺ yuvarla'),
-                    onPressed: () => _roundDownTo(100),
-                  ),
-                  ActionChip(
-                    label: const Text('5 ₺ yuvarla'),
-                    onPressed: () => _roundDownTo(500),
-                  ),
-                  ActionChip(
-                    label: const Text('10 ₺ yuvarla'),
-                    onPressed: () => _roundDownTo(1000),
-                  ),
-                  if (diff != 0)
-                    ActionChip(
-                      label: const Text('Orijinal'),
-                      onPressed: () => _setFinalKurus(_subtotal),
-                    ),
-                ],
-              ),
+              if (_flattenTargets().isNotEmpty || diff != 0)
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final target in _flattenTargets())
+                      ActionChip(
+                        label: Text('${Money.format(target, withSymbol: true)} düzle'),
+                        onPressed: () => _setFinalKurus(target),
+                      ),
+                    if (diff != 0)
+                      ActionChip(
+                        label: const Text('Orijinal'),
+                        onPressed: () => _setFinalKurus(_subtotal),
+                      ),
+                  ],
+                ),
               if (diff != null && diff != 0) ...[
                 const SizedBox(height: 10),
                 Container(

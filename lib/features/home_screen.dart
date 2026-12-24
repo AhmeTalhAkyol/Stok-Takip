@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../core/trusted_clock.dart';
+import '../data/app_database.dart';
 import '../data/supabase_sync_service.dart';
 import 'product_search/product_search_screen.dart';
 import 'receipt/receipt_history_screen.dart';
@@ -38,7 +40,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _runAutoSync() async {
     if (!mounted) return;
-    final res = await context.read<SupabaseSyncService>().tryAutoSync();
+    final appDb = context.read<AppDatabase>();
+    final sync = context.read<SupabaseSyncService>();
+    await TrustedClock.syncFromNetwork(appDb: appDb);
+    final res = await sync.tryAutoSync();
     if (res != null && mounted) {
       setState(() {
         _searchRefreshTick++;

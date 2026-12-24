@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/day_cutoff_store.dart';
 import '../../core/money.dart';
 import '../../core/scale_barcode.dart';
+import '../../core/trusted_clock.dart';
 import '../../data/sale_repository.dart';
 import '../../domain/models.dart';
 
@@ -17,7 +20,10 @@ class SalesReportScreen extends StatefulWidget {
 
 class _SalesReportScreenState extends State<SalesReportScreen> {
   ReportPeriod _period = ReportPeriod.today;
+  DayCutoffSettings _cutoff = const DayCutoffSettings();
   SalesReportSummary? _summary;
+  DateTime? _rangeFrom;
+  DateTime? _rangeTo;
   bool _loading = true;
 
   @override
@@ -26,36 +32,154 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
     _load();
   }
 
-  (DateTime, DateTime) _rangeFor(ReportPeriod period) {
-    final now = DateTime.now();
-    final todayStart = DateTime(now.year, now.month, now.day);
-    final tomorrowStart = todayStart.add(const Duration(days: 1));
+  (DateTime, DateTime) _rangeFor(ReportPeriod period, DayCutoffSettings cutoff) {
+    final now = TrustedClock.now();
+    final dayStart = cutoff.currentDayStart(now);
+    final dayEnd = cutoff.currentDayEnd(now);
+    final businessDate = cutoff.cutoffHour >= 12 ? dayEnd : dayStart;
     return switch (period) {
-      ReportPeriod.today => (todayStart, tomorrowStart),
-      ReportPeriod.week => (todayStart.subtract(const Duration(days: 6)), tomorrowStart),
-      ReportPeriod.month => (DateTime(now.year, now.month, 1), tomorrowStart),
+      ReportPeriod.today => (dayStart, dayEnd),
+      ReportPeriod.week => (dayStart.subtract(const Duration(days: 6)), dayEnd),
+      ReportPeriod.month => (dayStart.subtract(Duration(days: businessDate.day - 1)), dayEnd),
     };
   }
 
   Future<void> _load() async {
-    final repo = context.read<SaleRepository>();
+    final saleRepo = context.read<SaleRepository>();
+    final cutoffStore = context.read<DayCutoffStore>();
     setState(() => _loading = true);
-    final (from, to) = _rangeFor(_period);
-    final summary = await repo.getReport(from: from, to: to);
+    final cutoff = await cutoffStore.load();
+    final (from, to) = _rangeFor(_period, cutoff);
+    final summary = await saleRepo.getReport(from: from, to: to);
     if (!mounted) return;
     setState(() {
+      _cutoff = cutoff;
+      _rangeFrom = from;
+      _rangeTo = to;
       _summary = summary;
       _loading = false;
     });
+  }
+
+  Future<void> _openCutoffSettings() async {
+    final store = context.read<DayCutoffStore>();
+    final messenger = ScaffoldMessenger.of(context);
+    var hour = _cutoff.cutoffHour;
+    var minute = _cutoff.cutoffMinute;
+
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final timeStr =
+              '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
+          return AlertDialog(
+            title: const Text('Gün Sonu Ayarları'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Gün sonu kesim saatini belirleyin (varsayılan 22:00: 22:00 sonrası satışlar sonraki güne sayılır).',
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final picked = await showTimePicker(
+                      context: ctx,
+                      initialTime: TimeOfDay(hour: hour, minute: minute),
+                    );
+                    if (picked != null) {
+                      setDialogState(() {
+                        hour = picked.hour;
+                        minute = picked.minute;
+                      });
+                    }
+                  },
+                  icon: const Icon(Icons.schedule),
+                  label: Text('Gün sonu saati: $timeStr'),
+                ),
+                const Divider(height: 24),
+                const Text(
+                  'Veya kasayı şu an kapatıp yeni gün sonu dönemini hemen başlatabilirsiniz:',
+                ),
+                const SizedBox(height: 8),
+                FilledButton.tonalIcon(
+                  onPressed: () => Navigator.pop(ctx, 'close_now'),
+                  icon: const Icon(Icons.point_of_sale),
+                  label: const Text('Şimdi Gün Sonu Kapat (Yeni Dönem)'),
+                ),
+                if (_cutoff.manualPeriodStart != null) ...[
+                  const SizedBox(height: 6),
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, 'clear_manual'),
+                    child: const Text('Manuel gün sonunu sıfırla (saate dön)'),
+                  ),
+                ],
+              ],
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Vazgeç')),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, 'save_time'),
+                child: const Text('Saati Kaydet'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    if (action == null || !mounted) return;
+    if (action == 'save_time') {
+      await store.save(DayCutoffSettings(
+        cutoffHour: hour,
+        cutoffMinute: minute,
+        manualPeriodStart: null,
+      ));
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Gün sonu saati ${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')} olarak ayarlandı.',
+          ),
+        ),
+      );
+    } else if (action == 'close_now') {
+      await store.save(DayCutoffSettings(
+        cutoffHour: _cutoff.cutoffHour,
+        cutoffMinute: _cutoff.cutoffMinute,
+        manualPeriodStart: TrustedClock.now(),
+      ));
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Gün sonu kapatıldı; yeni dönem başlatıldı.')),
+      );
+    } else if (action == 'clear_manual') {
+      await store.save(DayCutoffSettings(
+        cutoffHour: _cutoff.cutoffHour,
+        cutoffMinute: _cutoff.cutoffMinute,
+        manualPeriodStart: null,
+      ));
+    }
+    await _load();
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final s = _summary;
+    final df = DateFormat('dd.MM HH:mm');
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Satış & Gün Sonu Raporu')),
+      appBar: AppBar(
+        title: const Text('Satış & Gün Sonu Raporu'),
+        actions: [
+          IconButton(
+            tooltip: 'Gün Sonu Ayarları',
+            icon: const Icon(Icons.schedule),
+            onPressed: _openCutoffSettings,
+          ),
+        ],
+      ),
       body: Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
@@ -63,10 +187,10 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
           child: Column(
             children: [
               Padding(
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
                 child: SegmentedButton<ReportPeriod>(
                   segments: const [
-                    ButtonSegment(value: ReportPeriod.today, label: Text('Bugün')),
+                    ButtonSegment(value: ReportPeriod.today, label: Text('Gün Sonu')),
                     ButtonSegment(value: ReportPeriod.week, label: Text('Son 7 Gün')),
                     ButtonSegment(value: ReportPeriod.month, label: Text('Bu Ay')),
                   ],
@@ -77,13 +201,34 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
                   },
                 ),
               ),
+              if (_rangeFrom != null && _rangeTo != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Dönem: ${df.format(_rangeFrom!)} → ${df.format(_rangeTo!)}'
+                          ' (kesim: ${_cutoff.formattedCutoff})',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: _openCutoffSettings,
+                        icon: const Icon(Icons.tune, size: 16),
+                        label: const Text('Ayarla'),
+                        style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                      ),
+                    ],
+                  ),
+                ),
               if (_loading) const LinearProgressIndicator(),
               if (s != null)
                 Expanded(
                   child: RefreshIndicator(
                     onRefresh: _load,
                     child: ListView(
-                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
+                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
                       children: [
                         Card(
                           child: Padding(

@@ -4,9 +4,16 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:sqflite/sqflite.dart';
 
+import '../core/trusted_clock.dart';
 import 'app_database.dart';
 
 class SupabaseConfig {
+  /// APK derlenirken `--dart-define=SUPABASE_URL=...` ve `--dart-define=SUPABASE_ANON_KEY=...`
+  /// ile gömülen varsayılan bağlantı bilgileri (yeni kurulan telefonlarda otomatik bağlanır).
+  static const String defaultUrl = String.fromEnvironment('SUPABASE_URL', defaultValue: '');
+  static const String defaultAnonKey =
+      String.fromEnvironment('SUPABASE_ANON_KEY', defaultValue: '');
+
   const SupabaseConfig({
     required this.url,
     required this.anonKey,
@@ -97,15 +104,33 @@ class SupabaseSyncService extends ChangeNotifier {
 
   Future<SupabaseConfig> loadConfig() async {
     final rows = await _appDb.db.query('app_state', where: 'key = ?', whereArgs: [_configKey]);
-    if (rows.isEmpty) return const SupabaseConfig(url: '', anonKey: '');
+    if (rows.isEmpty) {
+      return const SupabaseConfig(
+        url: SupabaseConfig.defaultUrl,
+        anonKey: SupabaseConfig.defaultAnonKey,
+        autoSync: true,
+      );
+    }
     try {
       final cfg = SupabaseConfig.fromJson(
         jsonDecode(rows.first['value'] as String) as Map<String, dynamic>,
       );
+      if (!cfg.isConfigured && SupabaseConfig.defaultUrl.isNotEmpty) {
+        return SupabaseConfig(
+          url: SupabaseConfig.defaultUrl,
+          anonKey: SupabaseConfig.defaultAnonKey,
+          autoSync: cfg.autoSync,
+          lastSyncedAt: cfg.lastSyncedAt,
+        );
+      }
       _lastSyncedAt = cfg.lastSyncedAt;
       return cfg;
     } catch (_) {
-      return const SupabaseConfig(url: '', anonKey: '');
+      return const SupabaseConfig(
+        url: SupabaseConfig.defaultUrl,
+        anonKey: SupabaseConfig.defaultAnonKey,
+        autoSync: true,
+      );
     }
   }
 
@@ -132,6 +157,7 @@ class SupabaseSyncService extends ChangeNotifier {
     }
     final uri = Uri.parse('${config.normalizedUrl}/rest/v1/products?select=barcode&limit=1');
     final resp = await _client.get(uri, headers: _headers(config));
+    await TrustedClock.syncFromHttpDate(resp.headers['date'], appDb: _appDb);
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       throw StateError('Bağlantı hatası (${resp.statusCode}): ${resp.body}');
     }
@@ -164,7 +190,7 @@ class SupabaseSyncService extends ChangeNotifier {
     try {
       final pushed = await _push(config);
       final pulled = await _pull(config);
-      final now = DateTime.now();
+      final now = TrustedClock.now();
       await saveConfig(config.copyWith(lastSyncedAt: now));
       return SyncResult(
         pushedProducts: pushed.$1,
@@ -192,7 +218,7 @@ class SupabaseSyncService extends ChangeNotifier {
     notifyListeners();
     try {
       final pulled = await _pull(config);
-      final now = DateTime.now();
+      final now = TrustedClock.now();
       await saveConfig(config.copyWith(lastSyncedAt: now));
       return SyncResult(
         pushedProducts: 0,
@@ -436,6 +462,7 @@ class SupabaseSyncService extends ChangeNotifier {
   Future<List<Map<String, dynamic>>> _fetchTable(SupabaseConfig config, String query) async {
     final uri = Uri.parse('${config.normalizedUrl}/rest/v1/$query');
     final resp = await _client.get(uri, headers: _headers(config));
+    await TrustedClock.syncFromHttpDate(resp.headers['date'], appDb: _appDb);
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       throw StateError('Veri çekilemedi (${resp.statusCode}): ${resp.body}');
     }

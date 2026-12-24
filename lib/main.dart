@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 
+import 'core/day_cutoff_store.dart';
 import 'core/theme_controller.dart';
+import 'core/trusted_clock.dart';
 import 'data/app_database.dart';
 import 'data/draft_store.dart';
 import 'data/product_repository.dart';
@@ -15,6 +17,7 @@ import 'features/home_screen.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final db = await AppDatabase.open();
+  await TrustedClock.loadSavedOffset(db);
   final themeController = ThemeController(db);
   await themeController.load();
   runApp(StokTakipApp(db: db, themeController: themeController));
@@ -39,6 +42,7 @@ class StokTakipApp extends StatelessWidget {
         Provider(create: (_) => ProductRepository(db)),
         Provider(create: (_) => ReceiptRepository(db)),
         Provider(create: (_) => SaleRepository(db)),
+        Provider(create: (_) => DayCutoffStore(db)),
         Provider(create: (_) => DraftStore(db)),
         Provider(create: (_) => ProductTransferService(db)),
         ChangeNotifierProvider(create: (_) => SupabaseSyncService(db)),

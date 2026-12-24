@@ -26,10 +26,14 @@ class ReceiptSessionScreen extends StatefulWidget {
 
 class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
   // Android'de varsayılan bundled (çevrim dışı) ML Kit modeli kullanılır.
+  // 2 kare doğrulaması + tekrar engelleme BarcodeStabilizer ile yapılır.
   final _scanner = MobileScannerController(
-    detectionSpeed: DetectionSpeed.noDuplicates,
+    detectionSpeed: DetectionSpeed.normal,
+    detectionTimeoutMs: 100,
+    autoZoom: true,
     formats: BarcodeValidator.retailFormats,
   );
+  final _stabilizer = BarcodeStabilizer();
   final _manualController = TextEditingController();
   final _manualFocus = FocusNode();
 
@@ -98,6 +102,7 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
       _busy = false;
       if (fromCamera && mounted) {
         _resumedAt = DateTime.now();
+        _stabilizer.markResumed();
         await _scanner.start();
       }
     }
@@ -260,6 +265,7 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
         Expanded(
           child: BarcodeScannerView(
             controller: _scanner,
+            stabilizer: _stabilizer,
             onValidBarcode: _onValidBarcode,
             permissionDeniedMessage:
                 'Kamera izni verilmedi. Barkodu aşağıdan elle veya Bluetooth okuyucuyla girebilirsiniz.',

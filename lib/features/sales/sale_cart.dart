@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/scale_barcode.dart';
+import '../../core/trusted_clock.dart';
 import '../../domain/models.dart';
 
 class SaleCartLine {
@@ -122,7 +123,7 @@ class SaleCart extends ChangeNotifier {
     final subtotal = subtotalKurus;
     final sale = Sale(
       id: saleId,
-      saleDate: now ?? DateTime.now(),
+      saleDate: now ?? TrustedClock.now(),
       paymentMethod: paymentMethod,
       subtotalKurus: subtotal,
       finalTotalKurus: finalTotalKurus,

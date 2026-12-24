@@ -29,9 +29,12 @@ class SalesScreen extends StatefulWidget {
 class _SalesScreenState extends State<SalesScreen> {
   final _scanner = MobileScannerController(
     autoStart: false,
-    detectionSpeed: DetectionSpeed.noDuplicates,
+    detectionSpeed: DetectionSpeed.normal,
+    detectionTimeoutMs: 100,
+    autoZoom: true,
     formats: BarcodeValidator.retailFormats,
   );
+  final _stabilizer = BarcodeStabilizer();
   final _cart = SaleCart();
   final _manualController = TextEditingController();
   final _manualFocus = FocusNode();
@@ -301,6 +304,7 @@ class _SalesScreenState extends State<SalesScreen> {
         Expanded(
           child: BarcodeScannerView(
             controller: _scanner,
+            stabilizer: _stabilizer,
             onValidBarcode: _onValidBarcode,
             permissionDeniedMessage:
                 'Kamera izni verilmedi. Barkodu aşağıdan elle veya Bluetooth okuyucuyla okutabilirsiniz.',

@@ -317,6 +317,9 @@ class ProductTransferService {
     if (products == null || receipts == null || entries == null) {
       throw const FormatException('Yedek dosyasında beklenen tablolar eksik.');
     }
+    if (products.isEmpty && receipts.isEmpty && entries.isEmpty) {
+      throw const FormatException('Boş yedek dosyası ile mevcut veritabanı silinemez.');
+    }
 
     await _appDb.db.transaction((txn) async {
       await txn.delete('stock_entries');

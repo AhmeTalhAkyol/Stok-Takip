@@ -3,16 +3,15 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 /// Market/depo barkodları için güvenli format ve doğrulama yardımcıları.
 ///
-/// `itf2of5` ve `code39` zorunlu kontrol hanesi içermediği için EAN-13 barkodlarının
-/// kısmi/bulanık karelerini farklı yanlış numaralar olarak okuyabilir; bu yüzden kapalıdır.
+/// Türkiye'de perakende barkodları EAN-13 / EAN-8'dir. `upcA`, `upcE`, `itf2of5` ve
+/// `code39` kapalıdır; çünkü yıpranmış bir 13 haneli EAN-13 barkodunun baştaki hanesini
+/// atlayıp 12 haneli yanlış bir UPC-A numarası olarak okuyabilmektedir.
 class BarcodeValidator {
   BarcodeValidator._();
 
   static const List<BarcodeFormat> retailFormats = [
     BarcodeFormat.ean13,
     BarcodeFormat.ean8,
-    BarcodeFormat.upcA,
-    BarcodeFormat.upcE,
     BarcodeFormat.code128,
     BarcodeFormat.qrCode,
   ];
@@ -28,31 +27,24 @@ class BarcodeValidator {
       }
     }
     if (candidates.isEmpty) return null;
-    // Aynı karede hem uzun (EAN-13 / UPC-A) hem kısa format varsa uzun olanı tercih et.
     candidates.sort((a, b) => _priority(a.format).compareTo(_priority(b.format)));
     return candidates.first.rawValue!.trim();
   }
 
   static int _priority(BarcodeFormat format) => switch (format) {
         BarcodeFormat.ean13 => 0,
-        BarcodeFormat.upcA => 1,
-        BarcodeFormat.code128 => 2,
-        BarcodeFormat.qrCode => 3,
-        BarcodeFormat.ean8 => 4,
-        BarcodeFormat.upcE => 5,
-        _ => 6,
+        BarcodeFormat.code128 => 1,
+        BarcodeFormat.qrCode => 2,
+        BarcodeFormat.ean8 => 3,
+        _ => 4,
       };
 
   static bool isValidForFormat(String raw, BarcodeFormat format) {
     switch (format) {
       case BarcodeFormat.ean13:
         return raw.length == 13 && _isDigits(raw) && _checkGs1(raw);
-      case BarcodeFormat.upcA:
-        return raw.length == 12 && _isDigits(raw) && _checkGs1(raw);
       case BarcodeFormat.ean8:
         return raw.length == 8 && _isDigits(raw) && _checkGs1(raw);
-      case BarcodeFormat.upcE:
-        return (raw.length == 8 || raw.length == 6) && _isDigits(raw);
       case BarcodeFormat.code128:
         return raw.length >= 4;
       case BarcodeFormat.qrCode:
@@ -64,13 +56,12 @@ class BarcodeValidator {
 
   static bool _isDigits(String s) => RegExp(r'^\d+$').hasMatch(s);
 
-  /// Standart GS1 (EAN-13, EAN-8, UPC-A) kontrol hanesi doğrulaması.
+  /// Standart GS1 (EAN-13, EAN-8) kontrol hanesi doğrulaması.
   static bool _checkGs1(String digits) {
     var sum = 0;
     final len = digits.length;
     for (var i = 0; i < len - 1; i++) {
       final d = digits.codeUnitAt(i) - 48;
-      // Sağdan sola (kontrol hanesi hariç) ilk hane ×3, sonraki ×1.
       final fromRight = (len - 2) - i;
       sum += fromRight.isEven ? d * 3 : d;
     }
@@ -79,19 +70,89 @@ class BarcodeValidator {
   }
 }
 
-/// Ortalanmış okuma çerçeveli (`scanWindow`) kamera bileşeni.
-/// Yalnızca çerçeve içine net giren barkodları okur; kenardaki eğik/kısmi kareleri eler.
-class BarcodeScannerView extends StatelessWidget {
+/// Çizilmiş/yıpranmış barkodlarda tek karelik yanlış okumaları elemek için
+/// aynı barkodun kısa aralıkla 2 kare üst üste gelmesini şart koşar ve
+/// ardından aynı barkodun tekrar tetiklenmesini engeller.
+class BarcodeStabilizer {
+  BarcodeStabilizer({
+    this.confirmWindow = const Duration(milliseconds: 900),
+    this.duplicateCooldown = const Duration(milliseconds: 1800),
+  });
+
+  final Duration confirmWindow;
+  final Duration duplicateCooldown;
+
+  String? _pendingCode;
+  DateTime? _pendingAt;
+  String? _lastAcceptedCode;
+  DateTime? _lastAcceptedAt;
+
+  /// Barkod 2 kare üst üste doğrulandıysa kodu döndürür, değilse `null`.
+  /// Aynı barkod kadrajda kaldığı sürece süreyi uzatır; böylece uzun süre
+  /// tutulsa bile ikinci ürün olarak tekrar eklenmez.
+  String? feed(String code, {DateTime? now}) {
+    final t = now ?? DateTime.now();
+
+    if (_lastAcceptedCode == code &&
+        _lastAcceptedAt != null &&
+        t.difference(_lastAcceptedAt!) < duplicateCooldown) {
+      // Barkod hâlâ kamera önünde duruyor -> süreyi uzat, tekrar okuma.
+      _lastAcceptedAt = t;
+      _pendingCode = null;
+      _pendingAt = null;
+      return null;
+    }
+
+    if (_pendingCode == code &&
+        _pendingAt != null &&
+        t.difference(_pendingAt!) <= confirmWindow) {
+      _pendingCode = null;
+      _pendingAt = null;
+      _lastAcceptedCode = code;
+      _lastAcceptedAt = t;
+      return code;
+    }
+
+    _pendingCode = code;
+    _pendingAt = t;
+    return null;
+  }
+
+  void resetPending() {
+    _pendingCode = null;
+    _pendingAt = null;
+  }
+
+  void markResumed({DateTime? now}) {
+    _pendingCode = null;
+    _pendingAt = null;
+    if (_lastAcceptedCode != null) {
+      _lastAcceptedAt = now ?? DateTime.now();
+    }
+  }
+}
+
+/// Ortalanmış okuma çerçeveli (`scanWindow`) + 2 kare doğrulamalı kamera bileşeni.
+class BarcodeScannerView extends StatefulWidget {
   const BarcodeScannerView({
     super.key,
     required this.controller,
     required this.onValidBarcode,
     required this.permissionDeniedMessage,
+    this.stabilizer,
   });
 
   final MobileScannerController controller;
   final ValueChanged<String> onValidBarcode;
   final String permissionDeniedMessage;
+  final BarcodeStabilizer? stabilizer;
+
+  @override
+  State<BarcodeScannerView> createState() => _BarcodeScannerViewState();
+}
+
+class _BarcodeScannerViewState extends State<BarcodeScannerView> {
+  late final BarcodeStabilizer _stabilizer = widget.stabilizer ?? BarcodeStabilizer();
 
   @override
   Widget build(BuildContext context) {
@@ -112,18 +173,19 @@ class BarcodeScannerView extends StatelessWidget {
             fit: StackFit.expand,
             children: [
               MobileScanner(
-                controller: controller,
-                scanWindow: scanRect,
+                controller: widget.controller,
                 onDetect: (capture) {
                   final code = BarcodeValidator.pickValidCode(capture);
-                  if (code != null) onValidBarcode(code);
+                  if (code == null) return;
+                  final confirmed = _stabilizer.feed(code);
+                  if (confirmed != null) widget.onValidBarcode(confirmed);
                 },
                 errorBuilder: (context, error) => Center(
                   child: Padding(
                     padding: const EdgeInsets.all(16),
                     child: Text(
                       error.errorCode == MobileScannerErrorCode.permissionDenied
-                          ? permissionDeniedMessage
+                          ? widget.permissionDeniedMessage
                           : 'Kamera açılamadı: ${error.errorCode.name}',
                       textAlign: TextAlign.center,
                     ),
@@ -170,7 +232,6 @@ class _ScanWindowPainter extends CustomPainter {
         ..strokeWidth = 2.5,
     );
 
-    // Ortada ince hedef çizgisi
     final midY = rect.center.dy;
     canvas.drawLine(
       Offset(rect.left + 12, midY),

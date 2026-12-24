@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/money.dart';
+import '../../core/trusted_clock.dart';
 import '../../data/draft_store.dart';
 
 import 'receipt_draft.dart';
@@ -20,7 +21,7 @@ class _ReceiptStartScreenState extends State<ReceiptStartScreen> {
   final _formKey = GlobalKey<FormState>();
   final _supplier = TextEditingController();
   final _receiptNo = TextEditingController();
-  DateTime _date = DateUtils.dateOnly(DateTime.now());
+  DateTime _date = DateUtils.dateOnly(TrustedClock.now());
   ReceiptDraft? _pending; // yarım kalan taslak
 
   @override
@@ -42,7 +43,7 @@ class _ReceiptStartScreenState extends State<ReceiptStartScreen> {
     if (saved == true) {
       _supplier.clear();
       _receiptNo.clear();
-      _date = DateUtils.dateOnly(DateTime.now());
+      _date = DateUtils.dateOnly(TrustedClock.now());
     }
     await _loadPending();
   }
