@@ -33,6 +33,7 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
   String _query = '';
   bool _includeInactive = false;
   bool _loading = true;
+  int _loadSeq = 0;
 
   @override
   void initState() {
@@ -71,11 +72,12 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
   }
 
   Future<void> _load([String? value]) async {
+    final seq = ++_loadSeq;
     final repo = context.read<ProductRepository>();
     final q = (value ?? _controller.text).trim();
     setState(() => _loading = true);
     final res = await repo.listAll(query: q, includeInactive: _includeInactive);
-    if (!mounted) return;
+    if (!mounted || seq != _loadSeq) return;
     setState(() {
       _query = q;
       _results = res;
@@ -105,6 +107,12 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
     await _load(code);
   }
 
+  void _triggerAutoSync() {
+    try {
+      context.read<SupabaseSyncService>().tryAutoSync();
+    } catch (_) {}
+  }
+
   Future<void> _createProduct() async {
     final repo = context.read<ProductRepository>();
     final messenger = ScaffoldMessenger.of(context);
@@ -115,6 +123,7 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
     if (created == null) return;
     try {
       await repo.insert(created);
+      _triggerAutoSync();
       if (mounted) await _load();
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('Ürün eklenemedi (barkod kayıtlı olabilir): $e')));
@@ -126,6 +135,7 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
     final updated = await showProductEditSheet(context, product: product);
     if (updated == null) return;
     await repo.update(updated);
+    _triggerAutoSync();
     if (mounted) await _load();
   }
 

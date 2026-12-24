@@ -1,4 +1,4 @@
-/// TÃ¼m para deÄŸerleri kuruÅŸ cinsinden `int` olarak tutulur (double kullanÄ±lmaz).
+/// Tüm para değerleri kuruş cinsinden `int` olarak tutulur (double kullanılmaz).
 class Money {
   Money._();
 
@@ -60,10 +60,10 @@ class Money {
     return '${negative ? '-' : ''}$buf,$cents${withSymbol ? ' \u20BA' : ''}';
   }
 
-  /// SatÄ±r toplamÄ± = adet Ã— birim fiyat (tam sayÄ± Ã§arpÄ±m, hata yok).
+  /// Satır toplamı = adet × birim fiyat (tam sayı çarpım, hata yok).
   static int lineTotal(int quantity, int unitKurus) => quantity * unitKurus;
 
-  /// SatÄ±r toplamÄ±ndan birim fiyat (yarÄ±m kuruÅŸ yukarÄ± yuvarlanÄ±r).
+  /// Satır toplamından birim fiyat (yarım kuruş yukarı yuvarlanır).
   static int unitFromTotal(int totalKurus, int quantity) {
     if (quantity <= 0) return 0;
     return (totalKurus * 2 + quantity) ~/ (quantity * 2);

@@ -35,7 +35,11 @@ class ProductRepository {
       LIMIT 1''', [barcode]);
     if (rows.isEmpty) return null;
     final r = rows.first;
-    return LastPurchase(DateTime.parse(r['d'] as String), r['q'] as int, r['p'] as int);
+    return LastPurchase(
+      DateTime.parse(r['d'] as String).toLocal(),
+      r['q'] as int,
+      r['p'] as int,
+    );
   }
 
   /// Ad (içeren) veya barkod (içeren) ile arama. Tam barkod eşleşmesi öne çıkar.

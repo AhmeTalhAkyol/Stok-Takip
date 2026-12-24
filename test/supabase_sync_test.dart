@@ -6,6 +6,7 @@ import 'package:http/testing.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:stok_takip/data/app_database.dart';
 import 'package:stok_takip/data/product_repository.dart';
+import 'package:stok_takip/data/product_transfer_service.dart';
 import 'package:stok_takip/data/receipt_repository.dart';
 import 'package:stok_takip/data/supabase_sync_service.dart';
 import 'package:stok_takip/domain/models.dart';
@@ -253,5 +254,90 @@ void main() {
     expect(rangesSeen, ['0-999', '1000-1999']);
     expect(res.pulledProducts, totalProducts);
     expect((await products.getByBarcode('0001249'))!.name, 'Ürün 1249');
+  });
+
+  test('içe aktarılan ve yetim açılış stokları stock_adjustments ile buluta gider ve kaybolmaz',
+      () async {
+    final transfer = ProductTransferService(db);
+    // 1) İçe aktarma yoluyla 15 stoklu yeni ürün
+    await transfer.applyImport(
+      const ProductImportPlan(
+        products: [
+          Product(
+            barcode: '8690001111111',
+            name: 'Excel Ürünü',
+            sellingPriceKurus: 2500,
+            currentStock: 15,
+          ),
+        ],
+        errors: [],
+      ),
+      conflictMode: ImportConflictMode.skipExisting,
+    );
+    // 2) Doğrudan tabloda bulunan (sync öncesi) 7 stoklu yetim ürün
+    await products.insert(const Product(
+      barcode: '8690002222222',
+      name: 'Eski Açılış Ürünü',
+      sellingPriceKurus: 1000,
+      currentStock: 7,
+    ));
+
+    // Mock bulut durumu (Supabase trigger davranışını simüle eder)
+    final remoteProducts = <String, Map<String, dynamic>>{};
+    final remoteAdjustments = <String, Map<String, dynamic>>{};
+
+    final mockClient = MockClient((request) async {
+      if (request.method == 'POST') {
+        final rows = (jsonDecode(request.body) as List).cast<Map<String, dynamic>>();
+        if (request.url.path.endsWith('/products')) {
+          for (final r in rows) {
+            final b = r['barcode'] as String;
+            final existingStock = (remoteProducts[b]?['current_stock'] as int?) ?? 0;
+            remoteProducts[b] = {...r, 'current_stock': existingStock};
+          }
+        } else if (request.url.path.endsWith('/stock_adjustments')) {
+          for (final a in rows) {
+            final id = a['id'] as String;
+            if (!remoteAdjustments.containsKey(id)) {
+              remoteAdjustments[id] = a;
+              final b = a['barcode'] as String;
+              remoteProducts[b]!['current_stock'] =
+                  (remoteProducts[b]!['current_stock'] as int) + (a['delta'] as int);
+            }
+          }
+        }
+        return http.Response('', 201);
+      }
+      if (request.method == 'GET' && request.url.path.endsWith('/products')) {
+        return http.Response(
+          jsonEncode(remoteProducts.values.toList()),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (request.method == 'GET' && request.url.path.endsWith('/stock_adjustments')) {
+        return http.Response(
+          jsonEncode(remoteAdjustments.values.toList()),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return http.Response(jsonEncode([]), 200);
+    });
+
+    final sync = SupabaseSyncService(db, client: mockClient);
+    const cfg = SupabaseConfig(url: 'https://demo.supabase.co', anonKey: 'anon-123');
+
+    // 1. sync: her iki ürünün stoğu buluta aktarılır ve yerelde korunur
+    await sync.syncAll(cfg);
+    expect((await products.getByBarcode('8690001111111'))!.currentStock, 15);
+    expect((await products.getByBarcode('8690002222222'))!.currentStock, 7);
+    expect(remoteAdjustments.length, 2);
+
+    // 2. sync: mükerrer adjustment oluşturulmamalı ve stoklar değişmemeli
+    await sync.syncAll(cfg);
+    expect((await products.getByBarcode('8690001111111'))!.currentStock, 15);
+    expect((await products.getByBarcode('8690002222222'))!.currentStock, 7);
+    expect(remoteAdjustments.length, 2);
   });
 }

@@ -176,6 +176,7 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> {
             children: [
               MobileScanner(
                 controller: widget.controller,
+                scanWindow: scanRect,
                 onDetect: (capture) {
                   final code = BarcodeValidator.pickValidCode(capture);
                   if (code == null) return;

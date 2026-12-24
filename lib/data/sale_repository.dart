@@ -25,6 +25,22 @@ class SaleRepository {
     });
   }
 
+  /// Satış kaydı bulunan tüm (yıl, ay) çiftlerini en yeniden eskiye döndürür.
+  Future<List<({int year, int month})>> listAvailableMonths() async {
+    final rows = await _appDb.db.rawQuery('SELECT sale_date FROM sales');
+    final set = <({int year, int month})>{};
+    for (final r in rows) {
+      final d = DateTime.parse(r['sale_date'] as String).toLocal();
+      set.add((year: d.year, month: d.month));
+    }
+    final list = set.toList()
+      ..sort((a, b) {
+        final y = b.year.compareTo(a.year);
+        return y != 0 ? y : b.month.compareTo(a.month);
+      });
+    return list;
+  }
+
   /// Belirli tarih aralığındaki (gün sonu / haftalık / aylık) satış özetini ve
   /// ürün bazında satılan kg/adet toplamlarını döndürür.
   ///

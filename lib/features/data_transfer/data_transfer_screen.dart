@@ -116,6 +116,7 @@ class _DataTransferScreenState extends State<DataTransferScreen> {
       if (file == null || !mounted) return;
 
       final bytes = await file.readAsBytes();
+      if (!mounted) return;
       final lowerName = file.name.toLowerCase();
       final inspection = lowerName.endsWith('.xlsx')
           ? service.inspectExcelBytes(bytes)
@@ -394,6 +395,13 @@ class _DataTransferScreenState extends State<DataTransferScreen> {
                                     'Tablolar için repodaki supabase/schema.sql dosyasını SQL Editor\'de çalıştırın.')
                             : 'Son senkronizasyon: ${DateFormat('dd.MM.yyyy HH:mm').format(_lastSyncedAt!)}',
                       ),
+                      if (context.watch<SupabaseSyncService>().lastSyncError != null) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          'Son eşitleme hatası: ${context.watch<SupabaseSyncService>().lastSyncError}',
+                          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error),
+                        ),
+                      ],
                       if (!hasEmbeddedSupabase) ...[
                         const SizedBox(height: 12),
                         TextField(

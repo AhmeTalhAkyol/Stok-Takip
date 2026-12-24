@@ -126,18 +126,68 @@ create trigger trg_sale_items_delta
 after insert or delete on public.sale_items
 for each row execute function public.apply_sale_item_delta();
 
+create table if not exists public.stock_adjustments (
+  id uuid primary key,
+  barcode text not null references public.products(barcode),
+  delta integer not null check (delta <> 0),
+  reason text not null default 'opening',
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_stock_adjustments_barcode on public.stock_adjustments(barcode);
+
+create or replace function public.apply_stock_adjustment_delta()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+begin
+  if (tg_op = 'INSERT') then
+    update public.products
+       set current_stock = current_stock + new.delta,
+           updated_at = now()
+     where barcode = new.barcode;
+    return new;
+  elsif (tg_op = 'DELETE') then
+    update public.products
+       set current_stock = current_stock - old.delta,
+           updated_at = now()
+     where barcode = old.barcode;
+    return old;
+  end if;
+  return null;
+end;
+$$;
+
+drop trigger if exists trg_stock_adjustments_delta on public.stock_adjustments;
+create trigger trg_stock_adjustments_delta
+after insert or delete on public.stock_adjustments
+for each row execute function public.apply_stock_adjustment_delta();
+
 alter table public.products disable row level security;
 alter table public.receipts disable row level security;
 alter table public.stock_entries disable row level security;
 alter table public.sales disable row level security;
 alter table public.sale_items disable row level security;
+alter table public.stock_adjustments disable row level security;
 
--- Mevcut kurulumları güvenle güncellemek için (yeni sütunlar):
+-- Mevcut kurulumları güvenle güncellemek için (yeni sütunlar ve KDV %10 kısıtı):
 alter table public.products add column if not exists purchase_price_kurus integer not null default 0 check (purchase_price_kurus >= 0);
+alter table public.products add column if not exists vat_rate integer not null default 1;
+alter table public.products add column if not exists is_weighted boolean not null default false;
 alter table public.receipts add column if not exists doc_type text not null default 'receipt' check (doc_type in ('receipt', 'invoice'));
-alter table public.stock_entries add column if not exists vat_rate integer not null default 1 check (vat_rate in (0, 1, 10, 20));
-alter table public.sale_items add column if not exists vat_rate integer not null default 1 check (vat_rate in (0, 1, 10, 20));
+alter table public.stock_entries add column if not exists vat_rate integer not null default 1;
+alter table public.sale_items add column if not exists is_weighted boolean not null default false;
+alter table public.sale_items add column if not exists vat_rate integer not null default 1;
 alter table public.sale_items add column if not exists vat_kurus integer not null default 0 check (vat_kurus >= 0);
+
+alter table public.products drop constraint if exists products_vat_rate_check;
+alter table public.products add constraint products_vat_rate_check check (vat_rate in (0, 1, 10, 20));
+alter table public.stock_entries drop constraint if exists stock_entries_vat_rate_check;
+alter table public.stock_entries add constraint stock_entries_vat_rate_check check (vat_rate in (0, 1, 10, 20));
+alter table public.sale_items drop constraint if exists sale_items_vat_rate_check;
+alter table public.sale_items add constraint sale_items_vat_rate_check check (vat_rate in (0, 1, 10, 20));
 
 -- Veritabanını yanlışlıkla veya API üzerinden silinmekten koru:
 -- İstemci (anon/authenticated) ekleme, güncelleme ve okuma yapabilir; DELETE/TRUNCATE yasaktır.
@@ -146,5 +196,6 @@ revoke delete, truncate on
   public.receipts,
   public.stock_entries,
   public.sales,
-  public.sale_items
+  public.sale_items,
+  public.stock_adjustments
 from anon, authenticated;

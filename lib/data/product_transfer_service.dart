@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:excel/excel.dart';
 import 'package:sqflite/sqflite.dart';
+import 'package:uuid/uuid.dart';
 
 import '../core/csv_codec.dart';
 import '../core/money.dart';
@@ -829,9 +830,22 @@ class ProductTransferService {
       final existingRows = await txn.query('products', columns: ['barcode']);
       final existing = existingRows.map((r) => r['barcode'] as String).toSet();
 
+      const uuid = Uuid();
+      final nowIso = TrustedClock.now().toIso8601String();
       for (final p in plan.products) {
         if (!existing.contains(p.barcode)) {
           await txn.insert('products', p.toMap(), conflictAlgorithm: ConflictAlgorithm.abort);
+          // İçe aktarılan açılış stoğu Supabase senkronizasyonunda kaybolmasın diye
+          // stock_adjustments hareketi olarak da kaydedilir.
+          if (p.currentStock != 0) {
+            await txn.insert('stock_adjustments', {
+              'id': uuid.v4(),
+              'barcode': p.barcode,
+              'delta': p.currentStock,
+              'reason': 'import',
+              'created_at': nowIso,
+            });
+          }
           existing.add(p.barcode);
           inserted++;
         } else if (conflictMode == ImportConflictMode.skipExisting) {
@@ -897,14 +911,16 @@ class ProductTransferService {
     final entries = await _appDb.db.query('stock_entries', orderBy: 'rowid');
     final sales = await _appDb.db.query('sales', orderBy: 'sale_date');
     final saleItems = await _appDb.db.query('sale_items', orderBy: 'rowid');
+    final adjustments = await _appDb.db.query('stock_adjustments', orderBy: 'created_at');
     final payload = {
-      'version': 2,
+      'version': 3,
       'exported_at': TrustedClock.now().toIso8601String(),
       'products': products,
       'receipts': receipts,
       'stock_entries': entries,
       'sales': sales,
       'sale_items': saleItems,
+      'stock_adjustments': adjustments,
     };
     return Uint8List.fromList(utf8.encode(const JsonEncoder.withIndent('  ').convert(payload)));
   }
@@ -921,6 +937,8 @@ class ProductTransferService {
     final entries = (decoded['stock_entries'] as List?)?.cast<Map<String, dynamic>>();
     final sales = (decoded['sales'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
     final saleItems = (decoded['sale_items'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
+    final adjustments =
+        (decoded['stock_adjustments'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
     if (products == null || receipts == null || entries == null) {
       throw const FormatException('Yedek dosyasında beklenen tablolar eksik.');
     }
@@ -929,6 +947,7 @@ class ProductTransferService {
     }
 
     await _appDb.db.transaction((txn) async {
+      await txn.delete('stock_adjustments');
       await txn.delete('sale_items');
       await txn.delete('sales');
       await txn.delete('stock_entries');
@@ -949,6 +968,9 @@ class ProductTransferService {
       }
       for (final si in saleItems) {
         await txn.insert('sale_items', Map<String, Object?>.from(si));
+      }
+      for (final a in adjustments) {
+        await txn.insert('stock_adjustments', Map<String, Object?>.from(a));
       }
     });
 

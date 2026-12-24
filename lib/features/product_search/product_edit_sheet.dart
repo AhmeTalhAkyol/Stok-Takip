@@ -293,9 +293,15 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Kiloluk / tartılı ürün (terazi)'),
-                    subtitle: const Text('Stok ve satış gramaj (kg) olarak takip edilir'),
+                    subtitle: Text(
+                      _isEdit && p!.currentStock != 0
+                          ? 'Mevcut stoğu olan üründe adet/kg türü değiştirilemez'
+                          : 'Stok ve satış gramaj (kg) olarak takip edilir',
+                    ),
                     value: _isWeighted,
-                    onChanged: (v) => setState(() => _isWeighted = v),
+                    onChanged: _isEdit && p!.currentStock != 0
+                        ? null
+                        : (v) => setState(() => _isWeighted = v),
                   ),
                   if (_isEdit) ...[
                     SwitchListTile(

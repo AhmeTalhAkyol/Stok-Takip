@@ -43,7 +43,8 @@ void main() {
       final salca = (await products.getByBarcode('2701402'))!;
       final sut = (await products.getByBarcode('8690000000012'))!;
 
-      // 1. Satış (Nakit -> KDV'siz!): 1,012 kg salça = 151,80 TL -> 150,00 TL'ye yuvarlandı (-1,80 TL)
+      // 1. Satış (Nakit): 1,012 kg salça = 153,32 TL (KDV dahil tutar tahsil edilir)
+      // -> 150,00 TL'ye yuvarlandı (-3,32 TL); nakit olduğu için gün sonu KDV toplamına girmez (vatKurus = 0).
       final cart1 = SaleCart();
       final scale = ScaleBarcode.tryParse('2701402010120')!;
       cart1.addWeightedProduct(salca, scale.weightGrams);
@@ -56,13 +57,13 @@ void main() {
         finalTotalKurus: 15000,
         now: DateTime(2026, 12, 23, 10, 0),
       );
-      expect(sale1.subtotalKurus, 15180); // Nakitte KDV yok
-      expect(sale1.priceAdjustmentKurus, -180);
+      expect(sale1.subtotalKurus, 15332); // Nakitte de KDV dahil tutar
+      expect(sale1.priceAdjustmentKurus, -332);
       expect(items1.single.vatKurus, 0);
       expect(items1.single.vatRate, 0);
       await sales.recordSale(sale1, items1);
 
-      // 2. Satış (Kredi Kartı -> +KDV): 0,500 kg salça (net 75,00 + %1 KDV 0,75 = 75,75)
+      // 2. Satış (Kredi Kartı): 0,500 kg salça (net 75,00 + %1 KDV 0,75 = 75,75)
       // + 2 adet süt (net 65,00 + %1 KDV 0,65 = 65,65) = 141,40 TL
       final cart2 = SaleCart();
       cart2.addWeightedProduct(salca, 500);
@@ -90,12 +91,11 @@ void main() {
         to: DateTime(2026, 12, 24),
       );
       expect(report.saleCount, 2);
-      expect(report.subtotalKurus, 29320); // 15180 (nakit) + 14140 (kart)
+      expect(report.subtotalKurus, 29472); // 15332 (nakit) + 14140 (kart)
       expect(report.totalVatKurus, 140); // yalnızca kart satışının KDV'si
       expect(report.vatByRate[1], 140);
-      expect(report.netSubtotalKurus, 29180);
       expect(report.finalTotalKurus, 29140);
-      expect(report.totalAdjustmentKurus, -180);
+      expect(report.totalAdjustmentKurus, -332);
       expect(report.adjustedSaleCount, 1);
       expect(report.cashTotalKurus, 15000);
       expect(report.cardTotalKurus, 14140);
@@ -189,9 +189,7 @@ void main() {
     expect(find.textContaining('-35,00 ₺'), findsOneWidget);
 
     // Kredi Kartı seç ve onayla
-    await tester.tap(find.text('Kredi Kartı (+KDV)'));
-    await tester.pump();
-    await tester.tap(find.text('1.500,00 ₺ düzle'));
+    await tester.tap(find.text('Kredi Kartı'));
     await tester.pump();
     await tester.tap(find.textContaining('Onayla (1.500,00'));
     await tester.pumpAndSettle();

@@ -176,8 +176,23 @@ class _SalesScreenState extends State<SalesScreen> {
       return;
     }
 
+    if (!product.isActive) {
+      _busy = false;
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(content: Text('${product.name} pasif ürün, satışa eklenmedi.')),
+      );
+      return;
+    }
+
     if (scale != null) {
       _busy = false;
+      if (!product.isWeighted) {
+        messenger.showSnackBar(
+          SnackBar(content: Text('${product.name} kiloluk ürün olarak tanımlı değil.')),
+        );
+        return;
+      }
       if (scale.weightGrams <= 0) {
         messenger.showSnackBar(const SnackBar(content: Text('Etikette geçerli ağırlık yok.')));
         return;
@@ -296,14 +311,13 @@ class _SalesScreenState extends State<SalesScreen> {
       await salesRepo.recordSale(sale, items);
       _cart.clear();
 
-      // Supabase yapılandırıldıysa stok düşüşünü hemen buluta gönder.
-      final syncResult = await sync.tryAutoSync();
-      final syncNote = syncResult != null ? ' • Supabase güncellendi' : '';
+      // Supabase yapılandırıldıysa stok düşüşünü arka planda hemen buluta gönder (kasayı bekletmeden).
+      sync.tryAutoSync();
       messenger.showSnackBar(
         SnackBar(
           content: Text(
             'Satış tamamlandı: ${Money.format(sale.finalTotalKurus, withSymbol: true)} '
-            '(${sale.paymentMethod.label})$syncNote',
+            '(${sale.paymentMethod.label})',
           ),
         ),
       );
@@ -451,8 +465,7 @@ class _SalesScreenState extends State<SalesScreen> {
                             title: Text(l.productName),
                             subtitle: Text(
                               '${ScaleBarcode.formatQuantity(l.quantity, isWeighted: l.isWeighted)} × '
-                              '${Money.format(l.unitPriceKurus)}${l.isWeighted ? ' ₺/kg' : ' ₺'}'
-                              '${l.vatRate > 0 ? ' + %${l.vatRate} KDV (${Money.format(l.vatKurus, withSymbol: true)})' : ''}',
+                              '${Money.format(Money.addVat(l.unitPriceKurus, l.vatRate))}${l.isWeighted ? ' ₺/kg' : ' ₺'}',
                             ),
                             trailing: Row(
                               mainAxisSize: MainAxisSize.min,
@@ -493,12 +506,11 @@ class _SalesScreenState extends State<SalesScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              '${_cart.totalPackageCount} ürün • '
-                              'Kart (+KDV): ${Money.format(_cart.subtotalKurus, withSymbol: true)}',
+                              '${_cart.totalPackageCount} ürün • ${_cart.lineCount} kalem',
                               style: theme.textTheme.labelMedium,
                             ),
                             Text(
-                              'Nakit: ${Money.format(_cart.netSubtotalKurus, withSymbol: true)}',
+                              'Toplam: ${Money.format(_cart.subtotalKurus, withSymbol: true)}',
                               style: theme.textTheme.titleLarge,
                             ),
                           ],
@@ -611,21 +623,10 @@ class _ProductNamePickerSheetState extends State<_ProductNamePickerSheet> {
                             '${p.barcode}  •  Stok: ${ScaleBarcode.formatQuantity(p.currentStock, isWeighted: p.isWeighted)}'
                             '${p.vatRate > 0 ? '  •  KDV %${p.vatRate}' : ''}',
                           ),
-                          trailing: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              Text(
-                                '${Money.format(p.sellingPriceKurus, withSymbol: true)}'
-                                '${p.isWeighted ? '/kg' : ''}',
-                                style: theme.textTheme.titleSmall,
-                              ),
-                              if (p.vatRate > 0)
-                                Text(
-                                  'Kart: ${Money.format(p.sellingPriceWithVatKurus, withSymbol: true)}',
-                                  style: theme.textTheme.labelSmall,
-                                ),
-                            ],
+                          trailing: Text(
+                            '${Money.format(p.sellingPriceWithVatKurus, withSymbol: true)}'
+                            '${p.isWeighted ? '/kg' : ''}',
+                            style: theme.textTheme.titleSmall,
                           ),
                           onTap: () => Navigator.pop(context, p),
                         );

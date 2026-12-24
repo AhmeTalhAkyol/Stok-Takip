@@ -11,6 +11,7 @@ Future<LineEntryResult?> _open(
   LastPurchase? last,
   DraftLine? existing,
   int? initialWeightGrams,
+  bool includeVat = true,
   required Future<void> Function() interact,
 }) async {
   LineEntryResult? result;
@@ -28,6 +29,7 @@ Future<LineEntryResult?> _open(
                 lastPurchase: last,
                 existingLine: existing,
                 initialWeightGrams: initialWeightGrams,
+                includeVat: includeVat,
               );
             },
             child: const Text('open'),
@@ -216,5 +218,40 @@ void main() {
     expect(r.quantity, 1500);
     expect(r.newProduct!.isWeighted, true);
     expect(r.newProduct!.barcode, '2701402');
+  });
+
+  testWidgets(
+      'fiş (KDV\'siz) modunda yeni üründe KDV dahil fiyat girilip ürün KDV\'si ve net fiyatı hesaplanır',
+      (tester) async {
+    final r = await _open(
+      tester,
+      barcode: '8690000999999',
+      includeVat: false,
+      interact: () async {
+        await tester.enterText(find.widgetWithText(TextFormField, 'Ürün adı *'), 'Bitkisel Krem');
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Satış fiyatı (KDV dahil)'),
+          '120,00',
+        );
+        await tester.tap(find.text('%20 (Kozmetik)'));
+        await tester.pump();
+        await tester.enterText(find.widgetWithText(TextFormField, 'Adet'), '2');
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Birim alış fiyatı (₺)'),
+          '60,00',
+        );
+        await tester.pump();
+        expect(find.textContaining('Satış KDV hariç: 100,00 ₺'), findsOneWidget);
+        expect(find.textContaining('Ürün alış KDV hariç: 50,00 ₺'), findsOneWidget);
+        await tester.tap(find.text('Ürünü oluştur ve ekle'));
+      },
+    );
+    expect(r, isNotNull);
+    expect(r!.vatRate, 0); // Fiş satırının kendisi KDV'siz
+    expect(r.unitPriceKurus, 6000);
+    expect(r.newProduct, isNotNull);
+    expect(r.newProduct!.vatRate, 20); // Ürün kartı %20 KDV ile kaydedilir
+    expect(r.newProduct!.sellingPriceKurus, 10000); // 120 TL KDV dahil -> 100 TL KDV hariç
+    expect(r.newProduct!.purchasePriceKurus, 5000); // 60 TL KDV dahil -> 50 TL KDV hariç
   });
 }

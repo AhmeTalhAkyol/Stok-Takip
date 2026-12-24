@@ -153,7 +153,9 @@ class SaleCart extends ChangeNotifier {
   }) {
     final saleId = _uuid.v4();
     final isCash = paymentMethod == PaymentMethod.cash;
-    final subtotal = isCash ? netSubtotalKurus : subtotalKurus;
+    // Satış tutarı Nakit de olsa Kredi Kartı da olsa her zaman KDV dahil fiyattan hesaplanır;
+    // Nakit satışlar gün sonu KDV toplamına dahil edilmez (vatKurus = 0).
+    final subtotal = subtotalKurus;
     final sale = Sale(
       id: saleId,
       saleDate: now ?? TrustedClock.now(),
@@ -171,7 +173,7 @@ class SaleCart extends ChangeNotifier {
           quantity: l.quantity,
           isWeighted: l.isWeighted,
           unitPriceKurus: l.unitPriceKurus,
-          lineTotalKurus: isCash ? l.netLineTotalKurus : l.lineTotalKurus,
+          lineTotalKurus: l.lineTotalKurus,
           vatRate: isCash ? 0 : l.vatRate,
           vatKurus: isCash ? 0 : l.vatKurus,
         ),

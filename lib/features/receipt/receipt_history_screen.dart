@@ -52,6 +52,7 @@ class _ReceiptHistoryScreenState extends State<ReceiptHistoryScreen> {
   List<ReceiptSummary> _items = [];
   InvoiceVatSummary? _invoiceVat;
   bool _loading = true;
+  int _loadSeq = 0;
 
   @override
   void initState() {
@@ -80,6 +81,7 @@ class _ReceiptHistoryScreenState extends State<ReceiptHistoryScreen> {
   }
 
   Future<void> _load() async {
+    final seq = ++_loadSeq;
     final repo = context.read<ReceiptRepository>();
     setState(() => _loading = true);
     final docType = switch (_filter) {
@@ -107,7 +109,7 @@ class _ReceiptHistoryScreenState extends State<ReceiptHistoryScreen> {
       year: sel?.year,
       month: sel?.month,
     );
-    if (!mounted) return;
+    if (!mounted || seq != _loadSeq) return;
     setState(() {
       _months = months;
       _items = items;

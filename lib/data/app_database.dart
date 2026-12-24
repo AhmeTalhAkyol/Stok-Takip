@@ -5,7 +5,7 @@ class AppDatabase {
   AppDatabase._(this.db);
   final Database db;
 
-  static const _version = 7;
+  static const _version = 8;
 
   /// [path] verilmezse uygulamanın veritabanı klasörü kullanılır.
   /// Testlerde [inMemoryDatabasePath] verilebilir.
@@ -47,6 +47,9 @@ class AppDatabase {
           await db.execute(
             "ALTER TABLE receipts ADD COLUMN doc_type TEXT NOT NULL DEFAULT 'receipt'",
           );
+        }
+        if (oldV < 8) {
+          await _createStockAdjustmentsTable(db);
         }
       },
     );
@@ -91,6 +94,21 @@ class AppDatabase {
     await db.execute('CREATE INDEX idx_entries_receipt ON stock_entries(receipt_id)');
     await _createAppState(db);
     await _createSalesTables(db);
+    await _createStockAdjustmentsTable(db);
+  }
+
+  static Future<void> _createStockAdjustmentsTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS stock_adjustments (
+        id TEXT PRIMARY KEY,
+        barcode TEXT NOT NULL REFERENCES products(barcode),
+        delta INTEGER NOT NULL,
+        reason TEXT NOT NULL DEFAULT 'opening',
+        created_at TEXT NOT NULL
+      )''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_stock_adjustments_barcode ON stock_adjustments(barcode)',
+    );
   }
 
   static Future<void> _createSalesTables(Database db) async {

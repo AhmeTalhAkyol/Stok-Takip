@@ -12,6 +12,24 @@ import '../../domain/models.dart';
 
 enum ReportPeriod { today, week, month }
 
+const _salesMonthNamesTr = [
+  'Ocak',
+  'Şubat',
+  'Mart',
+  'Nisan',
+  'Mayıs',
+  'Haziran',
+  'Temmuz',
+  'Ağustos',
+  'Eylül',
+  'Ekim',
+  'Kasım',
+  'Aralık',
+];
+
+String _formatSalesMonth(({int year, int month}) ym) =>
+    '${_salesMonthNamesTr[ym.month - 1]} ${ym.year}';
+
 class SalesReportScreen extends StatefulWidget {
   const SalesReportScreen({super.key});
 
@@ -22,6 +40,8 @@ class SalesReportScreen extends StatefulWidget {
 class _SalesReportScreenState extends State<SalesReportScreen> {
   ReportPeriod _period = ReportPeriod.today;
   DayCutoffSettings _cutoff = const DayCutoffSettings();
+  ({int year, int month})? _selectedMonth;
+  List<({int year, int month})> _months = const [];
   SalesReportSummary? _summary;
   DateTime? _rangeFrom;
   DateTime? _rangeTo;
@@ -33,16 +53,31 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
     _load();
   }
 
-  (DateTime, DateTime) _rangeFor(ReportPeriod period, DayCutoffSettings cutoff) {
+  DateTime _monthStartFor(int year, int month, DayCutoffSettings cutoff) {
+    final base = DateTime(year, month, 1, cutoff.cutoffHour, cutoff.cutoffMinute);
+    return cutoff.cutoffHour >= 12 ? base.subtract(const Duration(days: 1)) : base;
+  }
+
+  (DateTime, DateTime) _rangeFor(
+    ReportPeriod period,
+    DayCutoffSettings cutoff,
+    ({int year, int month}) selectedMonth,
+  ) {
     final now = TrustedClock.now();
     final dayStart = cutoff.currentDayStart(now);
     final scheduledStart = cutoff.scheduledDayStart(now);
     final dayEnd = cutoff.currentDayEnd(now);
-    final businessDate = cutoff.cutoffHour >= 12 ? dayEnd : scheduledStart;
     return switch (period) {
       ReportPeriod.today => (dayStart, dayEnd),
       ReportPeriod.week => (scheduledStart.subtract(const Duration(days: 6)), dayEnd),
-      ReportPeriod.month => (scheduledStart.subtract(Duration(days: businessDate.day - 1)), dayEnd),
+      ReportPeriod.month => (
+          _monthStartFor(selectedMonth.year, selectedMonth.month, cutoff),
+          _monthStartFor(
+            selectedMonth.month == 12 ? selectedMonth.year + 1 : selectedMonth.year,
+            selectedMonth.month == 12 ? 1 : selectedMonth.month + 1,
+            cutoff,
+          ),
+        ),
     };
   }
 
@@ -51,11 +86,33 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
     final cutoffStore = context.read<DayCutoffStore>();
     setState(() => _loading = true);
     final cutoff = await cutoffStore.load();
-    final (from, to) = _rangeFor(_period, cutoff);
+    final now = TrustedClock.now();
+    final businessDate = cutoff.cutoffHour >= 12
+        ? cutoff.currentDayEnd(now)
+        : cutoff.scheduledDayStart(now);
+    final currentYm = (year: businessDate.year, month: businessDate.month);
+
+    final dbMonths = await saleRepo.listAvailableMonths();
+    final monthSet = <({int year, int month})>{...dbMonths};
+    // Mevcut ay + önceki 5 ay her zaman seçilebilir olsun.
+    for (var i = 0; i < 6; i++) {
+      final d = DateTime(businessDate.year, businessDate.month - i, 1);
+      monthSet.add((year: d.year, month: d.month));
+    }
+    final months = monthSet.toList()
+      ..sort((a, b) {
+        final y = b.year.compareTo(a.year);
+        return y != 0 ? y : b.month.compareTo(a.month);
+      });
+
+    final activeMonth = _selectedMonth ?? currentYm;
+    final (from, to) = _rangeFor(_period, cutoff, activeMonth);
     final summary = await saleRepo.getReport(from: from, to: to);
     if (!mounted) return;
     setState(() {
       _cutoff = cutoff;
+      _months = months;
+      _selectedMonth = activeMonth;
       _rangeFrom = from;
       _rangeTo = to;
       _summary = summary;
@@ -205,7 +262,7 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
                   segments: const [
                     ButtonSegment(value: ReportPeriod.today, label: Text('Gün Sonu')),
                     ButtonSegment(value: ReportPeriod.week, label: Text('Son 7 Gün')),
-                    ButtonSegment(value: ReportPeriod.month, label: Text('Bu Ay')),
+                    ButtonSegment(value: ReportPeriod.month, label: Text('Aylık')),
                   ],
                   selected: {_period},
                   onSelectionChanged: (sel) {
@@ -214,6 +271,28 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
                   },
                 ),
               ),
+              if (_period == ReportPeriod.month && _months.isNotEmpty)
+                SizedBox(
+                  height: 44,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    children: [
+                      for (final ym in _months)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ChoiceChip(
+                            label: Text(_formatSalesMonth(ym)),
+                            selected: _selectedMonth == ym,
+                            onSelected: (_) {
+                              setState(() => _selectedMonth = ym);
+                              _load();
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               if (_rangeFrom != null && _rangeTo != null)
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),

@@ -99,10 +99,13 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
   PriceMode _priceMode = PriceMode.unit;
   VatInputMode _vatMode = VatInputMode.excluded;
   late int _vatRate;
+  int _newProductVatRate = 1;
+  bool _sellPriceIncludesVat = true;
   late bool _isWeighted;
   MergeMode _mergeMode = MergeMode.addOnTop;
 
   bool get _isNew => widget.product == null;
+  int get _effectiveProductVatRate => widget.includeVat ? _vatRate : _newProductVatRate;
 
   @override
   void initState() {
@@ -133,6 +136,7 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
     }
     _qty.addListener(_refresh);
     _price.addListener(_refresh);
+    _sellPrice.addListener(_refresh);
     _packSize.addListener(_refresh);
   }
 
@@ -224,6 +228,11 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
     final q = _quantity!;
     final unit = _unitKurus!;
     final name = _isNew ? _name.text.trim() : widget.product!.name;
+    final productVatRate = _effectiveProductVatRate;
+    final enteredSell = Money.parseToKurus(_sellPrice.text) ?? 0;
+    final sellNetKurus = _sellPriceIncludesVat
+        ? Money.netFromGross(enteredSell, productVatRate)
+        : enteredSell;
     Navigator.pop(
       context,
       LineEntryResult(
@@ -231,17 +240,17 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
         productName: name,
         quantity: q,
         unitPriceKurus: unit,
-        vatRate: _vatRate,
+        vatRate: widget.includeVat ? _vatRate : 0,
         mergeMode: widget.existingLine == null ? MergeMode.replace : _mergeMode,
         isWeighted: _isWeighted,
         newProduct: _isNew
             ? Product(
                 barcode: widget.barcode,
                 name: name,
-                sellingPriceKurus: Money.parseToKurus(_sellPrice.text) ?? 0,
-                purchasePriceKurus: Money.netFromGross(unit, _vatRate),
+                sellingPriceKurus: sellNetKurus,
+                purchasePriceKurus: Money.netFromGross(unit, productVatRate),
                 packSize: _packSizeValue,
-                vatRate: _vatRate,
+                vatRate: productVatRate,
                 isWeighted: _isWeighted,
               )
             : null,
@@ -509,63 +518,149 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
     );
   }
 
-  List<Widget> _buildNewProductFields() => [
-        TextFormField(
-          controller: _name,
-          autofocus: true,
-          textCapitalization: TextCapitalization.sentences,
-          textInputAction: TextInputAction.next,
-          onFieldSubmitted: (_) => _qtyFocus.requestFocus(),
-          decoration: const InputDecoration(labelText: 'Ürün adı *', border: OutlineInputBorder()),
-          validator: (v) => (v == null || v.trim().isEmpty) ? 'Ürün adı zorunlu' : null,
-        ),
+  List<Widget> _buildNewProductFields() {
+    final theme = Theme.of(context);
+    final vatRate = _effectiveProductVatRate;
+    final enteredSell = Money.parseToKurus(_sellPrice.text);
+    final unitSuffix = _isWeighted ? '/kg' : '';
+    final previewLines = <String>[];
+    if (enteredSell != null && enteredSell > 0) {
+      if (_sellPriceIncludesVat) {
+        final net = Money.netFromGross(enteredSell, vatRate);
+        final vat = enteredSell - net;
+        previewLines.add(
+          'Satış KDV hariç: ${Money.format(net, withSymbol: true)}$unitSuffix  •  '
+          'KDV (%$vatRate): ${Money.format(vat, withSymbol: true)}',
+        );
+      } else {
+        final vat = Money.vatFromNet(enteredSell, vatRate);
+        final gross = enteredSell + vat;
+        previewLines.add(
+          'Satış KDV dahil (+%$vatRate): ${Money.format(gross, withSymbol: true)}$unitSuffix  •  '
+          'KDV: ${Money.format(vat, withSymbol: true)}',
+        );
+      }
+    }
+    if (!widget.includeVat) {
+      final grossPurchase = _unitKurus;
+      if (grossPurchase != null && grossPurchase > 0) {
+        final netPurchase = Money.netFromGross(grossPurchase, vatRate);
+        final vatPurchase = grossPurchase - netPurchase;
+        previewLines.add(
+          'Ürün alış KDV hariç: ${Money.format(netPurchase, withSymbol: true)}$unitSuffix  •  '
+          'KDV (%$vatRate): ${Money.format(vatPurchase, withSymbol: true)}',
+        );
+      }
+    }
+
+    return [
+      TextFormField(
+        controller: _name,
+        autofocus: true,
+        textCapitalization: TextCapitalization.sentences,
+        textInputAction: TextInputAction.next,
+        onFieldSubmitted: (_) => _qtyFocus.requestFocus(),
+        decoration: const InputDecoration(labelText: 'Ürün adı *', border: OutlineInputBorder()),
+        validator: (v) => (v == null || v.trim().isEmpty) ? 'Ürün adı zorunlu' : null,
+      ),
+      const SizedBox(height: 8),
+      Row(
+        children: [
+          Expanded(
+            child: TextFormField(
+              controller: _sellPrice,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+              decoration: InputDecoration(
+                labelText: _sellPriceIncludesVat
+                    ? (_isWeighted ? 'Satış fiyatı (KDV dahil/kg)' : 'Satış fiyatı (KDV dahil)')
+                    : (_isWeighted ? 'Satış fiyatı (KDV hariç/kg)' : 'Satış fiyatı (KDV hariç)'),
+                suffixText: _isWeighted ? '₺/kg' : '₺',
+                border: const OutlineInputBorder(),
+              ),
+              validator: (v) => (v != null && v.trim().isNotEmpty && Money.parseToKurus(v) == null)
+                  ? 'Geçersiz tutar'
+                  : null,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: TextFormField(
+              controller: _packSize,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              decoration: const InputDecoration(
+                labelText: 'Koli içi (ops.)',
+                border: OutlineInputBorder(),
+              ),
+              validator: (v) {
+                if (v == null || v.trim().isEmpty) return null;
+                final n = int.tryParse(v.trim());
+                if (n == null || n <= 0) return 'Geçersiz sayı';
+                return null;
+              },
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 8),
+      SegmentedButton<bool>(
+        segments: const [
+          ButtonSegment(value: true, label: Text('Satış KDV dahil')),
+          ButtonSegment(value: false, label: Text('Satış KDV hariç')),
+        ],
+        selected: {_sellPriceIncludesVat},
+        onSelectionChanged: (s) => setState(() => _sellPriceIncludesVat = s.first),
+      ),
+      if (!widget.includeVat) ...[
         const SizedBox(height: 8),
-        Row(
+        Text('Ürün KDV oranı (fiş KDV\'siz, ürün kartı için)', style: theme.textTheme.labelMedium),
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 6,
           children: [
-            Expanded(
-              child: TextFormField(
-                controller: _sellPrice,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
-                decoration: InputDecoration(
-                  labelText: _isWeighted ? 'Satış fiyatı (KDV hariç/kg)' : 'Satış fiyatı (KDV hariç)',
-                  suffixText: _isWeighted ? '₺/kg' : '₺',
-                  border: const OutlineInputBorder(),
+            for (final rate in Product.supportedVatRates)
+              ChoiceChip(
+                label: Text(
+                  switch (rate) {
+                    1 => '%1 (Gıda)',
+                    10 => '%10',
+                    20 => '%20 (Kozmetik)',
+                    _ => '%$rate',
+                  },
                 ),
-                validator: (v) => (v != null && v.trim().isNotEmpty && Money.parseToKurus(v) == null)
-                    ? 'Geçersiz tutar'
-                    : null,
+                selected: _newProductVatRate == rate,
+                onSelected: (_) => setState(() => _newProductVatRate = rate),
               ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: TextFormField(
-                controller: _packSize,
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                decoration: const InputDecoration(
-                  labelText: 'Koli içi (ops.)',
-                  border: OutlineInputBorder(),
-                ),
-                validator: (v) {
-                  if (v == null || v.trim().isEmpty) return null;
-                  final n = int.tryParse(v.trim());
-                  if (n == null || n <= 0) return 'Geçersiz sayı';
-                  return null;
-                },
-              ),
-            ),
           ],
         ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Kiloluk / tartılı ürün (terazi)'),
-          subtitle: const Text('Stok ve alış/satış gramaj (kg) olarak takip edilir'),
-          value: _isWeighted,
-          onChanged: (v) => setState(() => _isWeighted = v),
+      ],
+      if (previewLines.isNotEmpty) ...[
+        const SizedBox(height: 6),
+        Container(
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final line in previewLines) Text(line, style: theme.textTheme.bodySmall),
+            ],
+          ),
         ),
-        const Divider(height: 16),
-      ];
+      ],
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Kiloluk / tartılı ürün (terazi)'),
+        subtitle: const Text('Stok ve alış/satış gramaj (kg) olarak takip edilir'),
+        value: _isWeighted,
+        onChanged: (v) => setState(() => _isWeighted = v),
+      ),
+      const Divider(height: 16),
+    ];
+  }
 
   Widget _buildComputedInfo(ThemeData theme) {
     final unit = _unitKurus;

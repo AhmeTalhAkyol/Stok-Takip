@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:sqflite/sqflite.dart';
+import 'package:uuid/uuid.dart';
 
 import '../core/trusted_clock.dart';
 import 'app_database.dart';
@@ -106,6 +107,9 @@ class SupabaseSyncService extends ChangeNotifier {
   DateTime? _lastSyncedAt;
   DateTime? get lastSyncedAt => _lastSyncedAt;
 
+  String? _lastSyncError;
+  String? get lastSyncError => _lastSyncError;
+
   Future<SupabaseConfig> loadConfig() async {
     final rows = await _appDb.db.query('app_state', where: 'key = ?', whereArgs: [_configKey]);
     if (rows.isEmpty) {
@@ -184,7 +188,9 @@ class SupabaseSyncService extends ChangeNotifier {
     if (!config.isConfigured || !config.autoSync) return null;
     try {
       return await syncAll(config);
-    } catch (_) {
+    } catch (e) {
+      _lastSyncError = '$e';
+      notifyListeners();
       return null;
     }
   }
@@ -197,7 +203,9 @@ class SupabaseSyncService extends ChangeNotifier {
     if (!config.isConfigured) return null;
     try {
       return await syncAll(config);
-    } catch (_) {
+    } catch (e) {
+      _lastSyncError = '$e';
+      notifyListeners();
       return null;
     }
   }
@@ -217,6 +225,7 @@ class SupabaseSyncService extends ChangeNotifier {
       final pushed = await _push(config);
       final pulled = await _pull(config);
       final now = TrustedClock.now();
+      _lastSyncError = null;
       await saveConfig(config.copyWith(lastSyncedAt: now));
       return SyncResult(
         pushedProducts: pushed.$1,
@@ -228,6 +237,9 @@ class SupabaseSyncService extends ChangeNotifier {
         pushedSales: pushed.$4,
         pulledSales: pulled.$4,
       );
+    } catch (e) {
+      _lastSyncError = '$e';
+      rethrow;
     } finally {
       _syncing = false;
       notifyListeners();
@@ -264,12 +276,49 @@ class SupabaseSyncService extends ChangeNotifier {
     }
   }
 
+  /// Fiş/satış/düzeltme hareketleriyle açıklanamayan yerel açılış stoklarını
+  /// (ör. senkronizasyon öncesi veya eski içe aktarmalardan kalan stoklar)
+  /// tek seferlik `stock_adjustments` satırına dönüştürür; böylece bulut sync'te kaybolmaz.
+  Future<void> _reconcileOrphanLocalStock() async {
+    final rows = await _appDb.db.rawQuery('''
+      SELECT
+        p.barcode,
+        p.current_stock,
+        COALESCE((SELECT SUM(se.quantity) FROM stock_entries se WHERE se.barcode = p.barcode), 0) AS in_qty,
+        COALESCE((SELECT SUM(si.quantity) FROM sale_items si WHERE si.barcode = p.barcode), 0) AS out_qty,
+        COALESCE((SELECT SUM(sa.delta) FROM stock_adjustments sa WHERE sa.barcode = p.barcode), 0) AS adj_qty
+      FROM products p
+    ''');
+    const uuid = Uuid();
+    final nowIso = TrustedClock.now().toIso8601String();
+    await _appDb.db.transaction((txn) async {
+      for (final r in rows) {
+        final current = (r['current_stock'] as num).toInt();
+        final ledger = (r['in_qty'] as num).toInt() -
+            (r['out_qty'] as num).toInt() +
+            (r['adj_qty'] as num).toInt();
+        final diff = current - ledger;
+        if (diff != 0) {
+          await txn.insert('stock_adjustments', {
+            'id': uuid.v4(),
+            'barcode': r['barcode'] as String,
+            'delta': diff,
+            'reason': 'opening',
+            'created_at': nowIso,
+          });
+        }
+      }
+    });
+  }
+
   Future<(int, int, int, int)> _push(SupabaseConfig config) async {
+    await _reconcileOrphanLocalStock();
     final products = await _appDb.db.query('products');
     final receipts = await _appDb.db.query('receipts');
     final entries = await _appDb.db.query('stock_entries');
     final sales = await _appDb.db.query('sales');
     final saleItems = await _appDb.db.query('sale_items');
+    final adjustments = await _appDb.db.query('stock_adjustments');
 
     if (products.isNotEmpty) {
       // ÖNEMLİ: `current_stock` gönderilmez; bulutta stok yalnızca trigger + stock_entries
@@ -366,6 +415,26 @@ class SupabaseSyncService extends ChangeNotifier {
       );
     }
 
+    if (adjustments.isNotEmpty) {
+      final body = [
+        for (final a in adjustments)
+          {
+            'id': a['id'],
+            'barcode': a['barcode'],
+            'delta': a['delta'],
+            'reason': a['reason'] ?? 'opening',
+            'created_at': DateTime.parse(a['created_at'] as String).toUtc().toIso8601String(),
+          },
+      ];
+      await _postRows(
+        config,
+        'stock_adjustments',
+        'id',
+        body,
+        resolution: 'ignore-duplicates',
+      );
+    }
+
     return (products.length, receipts.length, entries.length, sales.length);
   }
 
@@ -415,6 +484,10 @@ class SupabaseSyncService extends ChangeNotifier {
     final saleItems = await _fetchTableOptional(
       config,
       'sale_items?select=id,sale_id,barcode,quantity,is_weighted,unit_price_kurus,line_total_kurus,vat_rate,vat_kurus&order=id.asc',
+    );
+    final adjustments = await _fetchTableOptional(
+      config,
+      'stock_adjustments?select=id,barcode,delta,reason,created_at&order=id.asc',
     );
 
     await _appDb.db.transaction((txn) async {
@@ -503,6 +576,20 @@ class SupabaseSyncService extends ChangeNotifier {
             'line_total_kurus': (si['line_total_kurus'] as num).toInt(),
             'vat_rate': (si['vat_rate'] as num?)?.toInt() ?? 1,
             'vat_kurus': (si['vat_kurus'] as num?)?.toInt() ?? 0,
+          },
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
+
+      for (final a in adjustments) {
+        await txn.insert(
+          'stock_adjustments',
+          {
+            'id': a['id'] as String,
+            'barcode': a['barcode'] as String,
+            'delta': (a['delta'] as num).toInt(),
+            'reason': (a['reason'] as String?) ?? 'opening',
+            'created_at': DateTime.parse(a['created_at'] as String).toLocal().toIso8601String(),
           },
           conflictAlgorithm: ConflictAlgorithm.ignore,
         );

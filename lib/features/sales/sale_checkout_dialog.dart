@@ -40,8 +40,7 @@ class _SaleCheckoutDialogState extends State<SaleCheckoutDialog> {
   late final TextEditingController _finalPrice;
   PaymentMethod _payment = PaymentMethod.cash;
 
-  bool get _isCash => _payment == PaymentMethod.cash;
-  int get _subtotal => _isCash ? widget.cart.netSubtotalKurus : widget.cart.subtotalKurus;
+  int get _subtotal => widget.cart.subtotalKurus;
   int? get _parsedFinal => Money.parseToKurus(_finalPrice.text);
 
   @override
@@ -49,14 +48,6 @@ class _SaleCheckoutDialogState extends State<SaleCheckoutDialog> {
     super.initState();
     _finalPrice = TextEditingController(text: Money.format(_subtotal));
     _finalPrice.addListener(() => setState(() {}));
-  }
-
-  void _onPaymentChanged(PaymentMethod next) {
-    if (next == _payment) return;
-    setState(() {
-      _payment = next;
-      _setFinalKurus(_subtotal);
-    });
   }
 
   @override
@@ -129,33 +120,7 @@ class _SaleCheckoutDialogState extends State<SaleCheckoutDialog> {
               const SizedBox(height: 4),
               Row(
                 children: [
-                  const Expanded(child: Text('KDV hariç ara toplam')),
-                  Text(Money.format(widget.cart.netSubtotalKurus, withSymbol: true)),
-                ],
-              ),
-              const SizedBox(height: 2),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      _isCash
-                          ? 'KDV (Nakit - KDV\'siz)'
-                          : (widget.cart.vatBreakdown.isEmpty
-                              ? 'Toplam KDV'
-                              : 'Toplam KDV (${widget.cart.vatBreakdown.entries.map((e) => '%${e.key}: ${Money.format(e.value, withSymbol: true)}').join(', ')})'),
-                    ),
-                  ),
-                  Text(Money.format(_isCash ? 0 : widget.cart.totalVatKurus, withSymbol: true)),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      _isCash ? 'Liste toplamı (Nakit)' : 'Liste toplamı (KDV dahil)',
-                    ),
-                  ),
+                  const Expanded(child: Text('Liste toplamı')),
                   Text(
                     Money.format(_subtotal, withSymbol: true),
                     style: theme.textTheme.titleMedium,
@@ -169,17 +134,17 @@ class _SaleCheckoutDialogState extends State<SaleCheckoutDialog> {
                 segments: const [
                   ButtonSegment(
                     value: PaymentMethod.cash,
-                    label: Text('Nakit (KDV\'siz)'),
+                    label: Text('Nakit'),
                     icon: Icon(Icons.payments_outlined),
                   ),
                   ButtonSegment(
                     value: PaymentMethod.card,
-                    label: Text('Kredi Kartı (+KDV)'),
+                    label: Text('Kredi Kartı'),
                     icon: Icon(Icons.credit_card),
                   ),
                 ],
                 selected: {_payment},
-                onSelectionChanged: (s) => _onPaymentChanged(s.first),
+                onSelectionChanged: (s) => setState(() => _payment = s.first),
               ),
               const SizedBox(height: 14),
               Text('Fiyat Düzleme / Değiştirme', style: theme.textTheme.labelLarge),
