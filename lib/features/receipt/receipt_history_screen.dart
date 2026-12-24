@@ -6,10 +6,29 @@ import 'package:provider/provider.dart';
 
 import '../../core/money.dart';
 import '../../core/scale_barcode.dart';
+import '../../core/trusted_clock.dart';
 import '../../data/receipt_repository.dart';
 import '../../domain/models.dart';
 
 enum _DocFilter { all, receipt, invoice }
+
+const _monthNamesTr = [
+  'Ocak',
+  'Şubat',
+  'Mart',
+  'Nisan',
+  'Mayıs',
+  'Haziran',
+  'Temmuz',
+  'Ağustos',
+  'Eylül',
+  'Ekim',
+  'Kasım',
+  'Aralık',
+];
+
+String _formatMonthLabel(({int year, int month}) ym) =>
+    '${_monthNamesTr[ym.month - 1]} ${ym.year}';
 
 class ReceiptHistoryScreen extends StatefulWidget {
   const ReceiptHistoryScreen({super.key, this.refreshTick = 0});
@@ -25,6 +44,11 @@ class _ReceiptHistoryScreenState extends State<ReceiptHistoryScreen> {
   final _search = TextEditingController();
   Timer? _debounce;
   _DocFilter _filter = _DocFilter.all;
+  late ({int year, int month})? _selectedMonth = () {
+    final now = TrustedClock.now();
+    return (year: now.year, month: now.month);
+  }();
+  List<({int year, int month})> _months = const [];
   List<ReceiptSummary> _items = [];
   InvoiceVatSummary? _invoiceVat;
   bool _loading = true;
@@ -63,10 +87,29 @@ class _ReceiptHistoryScreenState extends State<ReceiptHistoryScreen> {
       _DocFilter.receipt => ReceiptType.receipt,
       _DocFilter.invoice => ReceiptType.invoice,
     };
-    final items = await repo.listReceipts(query: _search.text, docType: docType);
-    final vatSummary = await repo.getInvoiceVatSummary();
+    final now = TrustedClock.now();
+    final currentYm = (year: now.year, month: now.month);
+    final dbMonths = await repo.listAvailableMonths();
+    final months = <({int year, int month})>{currentYm, ...dbMonths}.toList()
+      ..sort((a, b) {
+        final y = b.year.compareTo(a.year);
+        return y != 0 ? y : b.month.compareTo(a.month);
+      });
+
+    final sel = _selectedMonth;
+    final items = await repo.listReceipts(
+      query: _search.text,
+      docType: docType,
+      year: sel?.year,
+      month: sel?.month,
+    );
+    final vatSummary = await repo.getInvoiceVatSummary(
+      year: sel?.year,
+      month: sel?.month,
+    );
     if (!mounted) return;
     setState(() {
+      _months = months;
       _items = items;
       _invoiceVat = vatSummary;
       _loading = false;
@@ -122,10 +165,63 @@ class _ReceiptHistoryScreenState extends State<ReceiptHistoryScreen> {
                   },
                 ),
               ),
+              if (_months.isNotEmpty)
+                SizedBox(
+                  height: 44,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ChoiceChip(
+                          label: const Text('Tümü'),
+                          selected: _selectedMonth == null,
+                          onSelected: (_) {
+                            setState(() => _selectedMonth = null);
+                            _load();
+                          },
+                        ),
+                      ),
+                      for (final ym in _months)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ChoiceChip(
+                            label: Text(_formatMonthLabel(ym)),
+                            selected: _selectedMonth == ym,
+                            onSelected: (_) {
+                              setState(() => _selectedMonth = ym);
+                              _load();
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               if (inv != null && inv.invoiceCount > 0 && _filter != _DocFilter.receipt)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-                  child: _InvoiceVatCard(summary: inv),
+                  child: _InvoiceVatCard(
+                    summary: inv,
+                    periodLabel: _selectedMonth == null ? 'Tümü' : _formatMonthLabel(_selectedMonth!),
+                  ),
+                ),
+              if (_items.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                  child: Row(
+                    children: [
+                      Text(
+                        '${_items.length} belge',
+                        style: Theme.of(context).textTheme.labelMedium,
+                      ),
+                      const Spacer(),
+                      Text(
+                        'Dönem toplamı: ${Money.format(_items.fold(0, (s, e) => s + e.receipt.totalAmountKurus), withSymbol: true)}',
+                        style: Theme.of(context).textTheme.labelLarge,
+                      ),
+                    ],
+                  ),
                 ),
               if (_loading) const LinearProgressIndicator(),
               Expanded(child: _buildBody()),
@@ -173,8 +269,9 @@ class _ReceiptHistoryScreenState extends State<ReceiptHistoryScreen> {
 }
 
 class _InvoiceVatCard extends StatelessWidget {
-  const _InvoiceVatCard({required this.summary});
+  const _InvoiceVatCard({required this.summary, required this.periodLabel});
   final InvoiceVatSummary summary;
+  final String periodLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -191,7 +288,7 @@ class _InvoiceVatCard extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    'Faturalar Toplam KDV (${summary.invoiceCount} fatura)',
+                    'Faturalar Toplam KDV • $periodLabel (${summary.invoiceCount} fatura)',
                     style: theme.textTheme.labelLarge,
                   ),
                 ),

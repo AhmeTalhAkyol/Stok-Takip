@@ -32,10 +32,13 @@ class ReceiptRepository {
   /// Kaydedilen fiş/faturaları en yeniden eskiye listeler.
   /// [query] verilirse tedarikçi adı veya fiş/fatura no üzerinde Türkçe duyarsız arama yapar.
   /// [docType] verilirse yalnızca Fiş veya yalnızca Fatura belgelerini döndürür.
+  /// [year] ve [month] verilirse yalnızca o ayın kayıtlarını döndürür.
   Future<List<ReceiptSummary>> listReceipts({
     String? query,
     ReceiptType? docType,
-    int limit = 100,
+    int? year,
+    int? month,
+    int limit = 200,
   }) async {
     final rows = await _appDb.db.rawQuery('''
       SELECT
@@ -91,6 +94,11 @@ class ReceiptRepository {
     for (final m in rows) {
       final receipt = Receipt.fromMap(m);
       if (docType != null && receipt.docType != docType) continue;
+      if (year != null &&
+          month != null &&
+          (receipt.receiptDate.year != year || receipt.receiptDate.month != month)) {
+        continue;
+      }
       if (folded.isNotEmpty) {
         final matchSupplier = foldForSearch(receipt.supplierName).contains(folded);
         final matchNo = receipt.receiptNo != null && foldForSearch(receipt.receiptNo!).contains(folded);
@@ -108,14 +116,48 @@ class ReceiptRepository {
     return results;
   }
 
-  /// Tüm faturalarda (`doc_type = 'invoice'`) ödenen toplam KDV ve oran kırılımını döndürür.
-  Future<InvoiceVatSummary> getInvoiceVatSummary() async {
-    final countRow = await _appDb.db.rawQuery(
-      "SELECT COUNT(*) AS c, COALESCE(SUM(total_amount_kurus), 0) AS total FROM receipts WHERE doc_type = 'invoice'",
+  /// Kayıt bulunan tüm (yıl, ay) çiftlerini en yeniden eskiye döndürür.
+  Future<List<({int year, int month})>> listAvailableMonths() async {
+    final rows = await _appDb.db.rawQuery('SELECT receipt_date FROM receipts');
+    final set = <({int year, int month})>{};
+    for (final r in rows) {
+      final d = DateTime.parse(r['receipt_date'] as String).toLocal();
+      set.add((year: d.year, month: d.month));
+    }
+    final list = set.toList()
+      ..sort((a, b) {
+        final y = b.year.compareTo(a.year);
+        return y != 0 ? y : b.month.compareTo(a.month);
+      });
+    return list;
+  }
+
+  /// Faturalarda (`doc_type = 'invoice'`) ödenen toplam KDV ve oran kırılımını döndürür.
+  /// [year] ve [month] verilirse yalnızca o aydaki faturaları toplar.
+  Future<InvoiceVatSummary> getInvoiceVatSummary({int? year, int? month}) async {
+    final invoiceRows = await _appDb.db.rawQuery(
+      "SELECT id, receipt_date FROM receipts WHERE doc_type = 'invoice'",
     );
-    final invoiceCount = (countRow.first['c'] as num).toInt();
+    final matchingIds = <String>{};
+    for (final r in invoiceRows) {
+      final d = DateTime.parse(r['receipt_date'] as String).toLocal();
+      if (year != null && month != null && (d.year != year || d.month != month)) {
+        continue;
+      }
+      matchingIds.add(r['id'] as String);
+    }
+    if (matchingIds.isEmpty) {
+      return const InvoiceVatSummary(
+        invoiceCount: 0,
+        totalGrossKurus: 0,
+        totalVatKurus: 0,
+        vatByRate: {},
+      );
+    }
+
     final rows = await _appDb.db.rawQuery('''
       SELECT
+        e.receipt_id,
         e.quantity,
         e.unit_purchase_price_kurus,
         e.vat_rate,
@@ -129,6 +171,7 @@ class ReceiptRepository {
     var totalVat = 0;
     final vatByRate = <int, int>{};
     for (final m in rows) {
+      if (!matchingIds.contains(m['receipt_id'] as String)) continue;
       final qty = (m['quantity'] as num).toInt();
       final unit = (m['unit_purchase_price_kurus'] as num).toInt();
       final vatRate = (m['vat_rate'] as num?)?.toInt() ?? 1;
@@ -142,7 +185,7 @@ class ReceiptRepository {
       }
     }
     return InvoiceVatSummary(
-      invoiceCount: invoiceCount,
+      invoiceCount: matchingIds.length,
       totalGrossKurus: totalGross,
       totalVatKurus: totalVat,
       vatByRate: vatByRate,

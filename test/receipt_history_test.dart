@@ -85,6 +85,12 @@ void main() {
 
     final byNo = await receipts.listReceipts(query: 'f-99');
     expect(byNo.map((e) => e.receipt.id), ['r-new']);
+
+    final janOnly = await receipts.listReceipts(year: 2026, month: 1);
+    expect(janOnly.map((e) => e.receipt.id), ['r-old']);
+
+    final febOnly = await receipts.listReceipts(year: 2026, month: 2);
+    expect(febOnly.map((e) => e.receipt.id), ['r-new']);
   });
 
   test('fiş satırları ürün adıyla birlikte gelir', () async {
@@ -96,13 +102,22 @@ void main() {
     expect(entries[1].entry.lineTotalKurus, 24000);
   });
 
-  testWidgets('fiş geçmişi listesi ve detay ekranı açılır', (tester) async {
+  testWidgets('fiş geçmişi ay filtresi (Tümü / ay seçimi) ve detay ekranı açılır', (tester) async {
     await tester.pumpWidget(
       Provider<ReceiptRepository>.value(
         value: receipts,
         child: const MaterialApp(home: ReceiptHistoryScreen()),
       ),
     );
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pumpAndSettle();
+
+    // Varsayılan mevcut ay seçilidir; ay çiplerinde Şubat 2026 ve Ocak 2026 görünür.
+    expect(find.text('Şubat 2026'), findsOneWidget);
+    expect(find.text('Ocak 2026'), findsOneWidget);
+
+    // "Tümü" ay çipine dokununca tüm ayların kayıtları listelenir.
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Tümü'));
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
     await tester.pumpAndSettle();
 
