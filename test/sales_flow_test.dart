@@ -96,6 +96,39 @@ void main() {
       final sutRow = report.byProduct.firstWhere((e) => e.barcode == '8690000000012');
       expect(sutRow.totalQuantity, 2);
     });
+
+    test('UTC (+00:00 / Z) kayıtlı satışlar raporda yerel saate göre doğru güne düşer', () async {
+      final localMidnightPlus1h = DateTime(2026, 12, 24, 1, 0);
+      await db.db.insert('sales', {
+        'id': 'utc-sale-1',
+        'sale_date': localMidnightPlus1h.toUtc().toIso8601String(),
+        'payment_method': 'cash',
+        'subtotal_kurus': 3250,
+        'final_total_kurus': 3250,
+        'price_adjustment_kurus': 0,
+      });
+      await db.db.insert('sale_items', {
+        'id': 'utc-item-1',
+        'sale_id': 'utc-sale-1',
+        'barcode': '8690000000012',
+        'quantity': 1,
+        'is_weighted': 0,
+        'unit_price_kurus': 3250,
+        'line_total_kurus': 3250,
+      });
+
+      final dec23 = await sales.getReport(
+        from: DateTime(2026, 12, 23),
+        to: DateTime(2026, 12, 24),
+      );
+      final dec24 = await sales.getReport(
+        from: DateTime(2026, 12, 24),
+        to: DateTime(2026, 12, 25),
+      );
+      expect(dec23.saleCount, 0);
+      expect(dec24.saleCount, 1);
+      expect(dec24.finalTotalKurus, 3250);
+    });
   });
 
   testWidgets('onay pop-up: ürün sayısı, akıllı düzleme (61->60, 1535->1500) ve Kredi Kartı seçimi',

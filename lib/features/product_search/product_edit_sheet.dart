@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/barcode_scanner_view.dart';
 import '../../core/money.dart';
 import '../../core/scale_barcode.dart';
 import '../../domain/models.dart';
@@ -132,10 +133,23 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
                       controller: _barcode,
                       autofocus: _barcode.text.isEmpty,
                       textInputAction: TextInputAction.next,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         labelText: 'Barkod *',
-                        prefixIcon: Icon(Icons.qr_code),
-                        border: OutlineInputBorder(),
+                        prefixIcon: const Icon(Icons.qr_code),
+                        suffixIcon: IconButton(
+                          tooltip: 'Kamera ile barkod okut',
+                          icon: const Icon(Icons.qr_code_scanner),
+                          onPressed: () async {
+                            final code = await scanSingleBarcode(context, title: 'Ürün Barkodu Okut');
+                            if (code == null || !mounted) return;
+                            final scale = ScaleBarcode.tryParse(code);
+                            setState(() {
+                              _barcode.text = scale?.productKey ?? code;
+                              if (scale != null) _isWeighted = true;
+                            });
+                          },
+                        ),
+                        border: const OutlineInputBorder(),
                       ),
                       validator: (v) =>
                           (v == null || v.trim().isEmpty) ? 'Barkod zorunlu' : null,

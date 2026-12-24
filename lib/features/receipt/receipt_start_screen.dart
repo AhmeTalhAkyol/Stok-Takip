@@ -11,7 +11,10 @@ import 'receipt_session_screen.dart';
 
 /// Mal kabul fişi başlangıç formu: tedarikçi, tarih, opsiyonel fiş no.
 class ReceiptStartScreen extends StatefulWidget {
-  const ReceiptStartScreen({super.key});
+  const ReceiptStartScreen({super.key, this.clockSyncTick = 0});
+
+  /// İnternet saati güncellendiğinde kullanıcı tarihi elle değiştirmediyse varsayılan tarihi yeniler.
+  final int clockSyncTick;
 
   @override
   State<ReceiptStartScreen> createState() => _ReceiptStartScreenState();
@@ -22,12 +25,24 @@ class _ReceiptStartScreenState extends State<ReceiptStartScreen> {
   final _supplier = TextEditingController();
   final _receiptNo = TextEditingController();
   DateTime _date = DateUtils.dateOnly(TrustedClock.now());
+  bool _dateManuallyPicked = false;
   ReceiptDraft? _pending; // yarım kalan taslak
 
   @override
   void initState() {
     super.initState();
     _loadPending();
+  }
+
+  @override
+  void didUpdateWidget(covariant ReceiptStartScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.clockSyncTick != widget.clockSyncTick && !_dateManuallyPicked) {
+      final today = DateUtils.dateOnly(TrustedClock.now());
+      if (today != _date) {
+        setState(() => _date = today);
+      }
+    }
   }
 
   Future<void> _loadPending() async {
@@ -44,6 +59,7 @@ class _ReceiptStartScreenState extends State<ReceiptStartScreen> {
       _supplier.clear();
       _receiptNo.clear();
       _date = DateUtils.dateOnly(TrustedClock.now());
+      _dateManuallyPicked = false;
     }
     await _loadPending();
   }
@@ -72,13 +88,21 @@ class _ReceiptStartScreenState extends State<ReceiptStartScreen> {
   }
 
   Future<void> _pickDate() async {
+    final now = TrustedClock.now();
+    final maxDate = now.add(const Duration(days: 365));
+    final lastDate = _date.isAfter(maxDate) ? _date : maxDate;
     final picked = await showDatePicker(
       context: context,
       initialDate: _date,
       firstDate: DateTime(2000),
-      lastDate: DateTime.now().add(const Duration(days: 365)),
+      lastDate: lastDate,
     );
-    if (picked != null) setState(() => _date = picked);
+    if (picked != null) {
+      setState(() {
+        _date = picked;
+        _dateManuallyPicked = true;
+      });
+    }
   }
 
   Future<void> _start() async {

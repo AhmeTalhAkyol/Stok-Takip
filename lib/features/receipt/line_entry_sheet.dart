@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/money.dart';
+import '../../core/scale_barcode.dart';
 import '../../domain/models.dart';
 import 'receipt_draft.dart';
 
@@ -21,15 +22,17 @@ class LineEntryResult {
     required this.unitPriceKurus,
     required this.vatRate,
     required this.mergeMode,
+    this.isWeighted = false,
     this.newProduct,
   });
 
   final String barcode;
   final String productName;
-  final int quantity;
-  final int unitPriceKurus; // KDV DAHİL birim alış fiyatı (kuruş)
+  final int quantity; // adetli: adet, kiloluk: gram
+  final int unitPriceKurus; // KDV DAHİL birim veya kg alış fiyatı (kuruş)
   final int vatRate;
   final MergeMode mergeMode;
+  final bool isWeighted;
   final Product? newProduct;
 }
 
@@ -40,6 +43,7 @@ Future<LineEntryResult?> showLineEntrySheet(
   Product? product,
   LastPurchase? lastPurchase,
   DraftLine? existingLine,
+  int? initialWeightGrams,
 }) {
   return showModalBottomSheet<LineEntryResult>(
     context: context,
@@ -51,6 +55,7 @@ Future<LineEntryResult?> showLineEntrySheet(
       product: product,
       lastPurchase: lastPurchase,
       existingLine: existingLine,
+      initialWeightGrams: initialWeightGrams,
     ),
   );
 }
@@ -62,12 +67,14 @@ class LineEntrySheet extends StatefulWidget {
     this.product,
     this.lastPurchase,
     this.existingLine,
+    this.initialWeightGrams,
   });
 
   final String barcode;
   final Product? product;
   final LastPurchase? lastPurchase;
   final DraftLine? existingLine;
+  final int? initialWeightGrams;
 
   @override
   State<LineEntrySheet> createState() => _LineEntrySheetState();
@@ -86,6 +93,7 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
   PriceMode _priceMode = PriceMode.unit;
   VatInputMode _vatMode = VatInputMode.included;
   late int _vatRate;
+  late bool _isWeighted;
   MergeMode _mergeMode = MergeMode.addOnTop;
 
   bool get _isNew => widget.product == null;
@@ -94,6 +102,15 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
   void initState() {
     super.initState();
     _vatRate = widget.product?.vatRate ?? 1;
+    _isWeighted = widget.product?.isWeighted ?? (widget.initialWeightGrams != null);
+    // Terazi barkodu okutulduysa etiketteki gramajı kg olarak otomatik doldur.
+    if (widget.initialWeightGrams != null && widget.initialWeightGrams! > 0) {
+      _qty.text = ScaleBarcode.formatQuantity(
+        widget.initialWeightGrams!,
+        isWeighted: true,
+        withUnit: false,
+      );
+    }
     // Fiyatı taslaktaki satırdan veya son alıştan önceden doldur (KDV dahil kayıtlıdır).
     final unit = widget.existingLine?.unitPriceKurus ?? widget.lastPurchase?.unitPriceKurus;
     if (unit != null) _price.text = Money.format(unit);
@@ -114,10 +131,18 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
     super.dispose();
   }
 
-  int? get _quantity => int.tryParse(_qty.text.trim());
+  /// Adetli üründe adet, kiloluk üründe gram.
+  int? get _quantity => _isWeighted
+      ? ScaleBarcode.parseKgToGrams(_qty.text)
+      : int.tryParse(_qty.text.trim());
   int? get _enteredPrice => Money.parseToKurus(_price.text);
 
-  /// Girilen değere göre KDV DAHİL birim fiyat (kuruş).
+  static int _pricePerKgFromTotal(int totalKurus, int grams) {
+    if (grams <= 0) return 0;
+    return (totalKurus * 1000 * 2 + grams) ~/ (grams * 2);
+  }
+
+  /// Girilen değere göre KDV DAHİL birim/kg fiyat (kuruş).
   int? get _unitKurus {
     final raw = _enteredPrice;
     final q = _quantity;
@@ -125,7 +150,7 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
     final gross = _vatMode == VatInputMode.excluded ? Money.addVat(raw, _vatRate) : raw;
     if (_priceMode == PriceMode.unit) return gross;
     if (q == null || q <= 0) return null;
-    return Money.unitFromTotal(gross, q);
+    return _isWeighted ? _pricePerKgFromTotal(gross, q) : Money.unitFromTotal(gross, q);
   }
 
   int? get _grossEnteredKurus {
@@ -138,31 +163,41 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
     final u = _unitKurus;
     final q = _quantity;
     if (u == null || q == null) return null;
-    return Money.lineTotal(q, u);
+    return _isWeighted ? ScaleBarcode.lineTotalKurus(q, u) : Money.lineTotal(q, u);
   }
 
   int? get _packSizeValue => _isNew
       ? int.tryParse(_packSize.text.trim())
       : widget.product?.packSize;
 
-  void _bumpQty(int n) {
-    final next = (_quantity ?? 0) + n;
-    _qty.text = '$next';
+  void _bumpQty(int delta) {
+    final next = (_quantity ?? 0) + delta;
+    _qty.text = _isWeighted
+        ? ScaleBarcode.formatQuantity(next, isWeighted: true, withUnit: false)
+        : '$next';
     _qty.selection = TextSelection.collapsed(offset: _qty.text.length);
     _qtyFocus.requestFocus();
   }
 
   void _switchPriceMode(PriceMode mode) {
     if (mode == _priceMode) return;
-    // Mod değişince karşı değeri alana taşı; böylece bilgi kaybolmaz.
-    final unit = _unitKurus;
-    final total = _lineTotalKurus;
+    // Mod değişince girilen tutarı aynı KDV modunda (hariçse hariç, dahilse dahil) karşı alana taşı.
+    final raw = _enteredPrice;
+    final q = _quantity;
     setState(() {
       _priceMode = mode;
-      if (mode == PriceMode.lineTotal && total != null) {
-        _price.text = Money.format(total);
-      } else if (mode == PriceMode.unit && unit != null) {
-        _price.text = Money.format(unit);
+      if (raw != null && q != null && q > 0) {
+        if (mode == PriceMode.lineTotal) {
+          final total = _isWeighted
+              ? ScaleBarcode.lineTotalKurus(q, raw)
+              : Money.lineTotal(q, raw);
+          _price.text = Money.format(total);
+        } else {
+          final unit = _isWeighted
+              ? _pricePerKgFromTotal(raw, q)
+              : Money.unitFromTotal(raw, q);
+          _price.text = Money.format(unit);
+        }
       }
     });
   }
@@ -181,6 +216,7 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
         unitPriceKurus: unit,
         vatRate: _vatRate,
         mergeMode: widget.existingLine == null ? MergeMode.replace : _mergeMode,
+        isWeighted: _isWeighted,
         newProduct: _isNew
             ? Product(
                 barcode: widget.barcode,
@@ -188,6 +224,7 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
                 sellingPriceKurus: Money.parseToKurus(_sellPrice.text) ?? 0,
                 packSize: _packSizeValue,
                 vatRate: _vatRate,
+                isWeighted: _isWeighted,
               )
             : null,
       ),
@@ -219,42 +256,71 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
                   if (_isNew) ..._buildNewProductFields(),
                   if (existing != null) ...[
                     Text(
-                      'Taslakta zaten var: ${existing.quantity} adet × ${Money.format(existing.unitPriceKurus)}',
+                      'Taslakta zaten var: '
+                      '${ScaleBarcode.formatQuantity(existing.quantity, isWeighted: _isWeighted)} × '
+                      '${Money.format(existing.unitPriceKurus)}${_isWeighted ? ' ₺/kg' : ''}',
                       style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.tertiary),
                     ),
                     const SizedBox(height: 6),
                     SegmentedButton<MergeMode>(
-                      segments: const [
-                        ButtonSegment(value: MergeMode.addOnTop, label: Text('Üstüne ekle'), icon: Icon(Icons.add)),
-                        ButtonSegment(value: MergeMode.replace, label: Text('Adedi güncelle'), icon: Icon(Icons.edit)),
+                      segments: [
+                        const ButtonSegment(
+                          value: MergeMode.addOnTop,
+                          label: Text('Üstüne ekle'),
+                          icon: Icon(Icons.add),
+                        ),
+                        ButtonSegment(
+                          value: MergeMode.replace,
+                          label: Text(_isWeighted ? 'Ağırlığı güncelle' : 'Adedi güncelle'),
+                          icon: const Icon(Icons.edit),
+                        ),
                       ],
                       selected: {_mergeMode},
                       onSelectionChanged: (s) => setState(() => _mergeMode = s.first),
                     ),
                     const SizedBox(height: 12),
                   ],
-                  // ADET
+                  // ADET veya AĞIRLIK (KG)
                   TextFormField(
                     controller: _qty,
                     focusNode: _qtyFocus,
-                    autofocus: !_isNew, // yeni üründe önce ad girilir
-                    keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    autofocus: !_isNew && _qty.text.isEmpty,
+                    keyboardType: _isWeighted
+                        ? const TextInputType.numberWithOptions(decimal: true)
+                        : TextInputType.number,
+                    inputFormatters: [
+                      _isWeighted
+                          ? FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))
+                          : FilteringTextInputFormatter.digitsOnly,
+                    ],
                     textInputAction: TextInputAction.next,
                     onFieldSubmitted: (_) => _priceFocus.requestFocus(),
                     style: theme.textTheme.headlineSmall,
                     decoration: InputDecoration(
-                      labelText: existing != null && _mergeMode == MergeMode.addOnTop
-                          ? 'Eklenecek adet'
-                          : 'Adet',
+                      labelText: _isWeighted
+                          ? (existing != null && _mergeMode == MergeMode.addOnTop
+                              ? 'Eklenecek ağırlık (kg)'
+                              : 'Ağırlık (kg)')
+                          : (existing != null && _mergeMode == MergeMode.addOnTop
+                              ? 'Eklenecek adet'
+                              : 'Adet'),
+                      suffixText: _isWeighted ? 'kg' : null,
                       border: const OutlineInputBorder(),
-                      helperText: existing != null && _mergeMode == MergeMode.addOnTop && _quantity != null
-                          ? 'Yeni toplam: ${existing.quantity + _quantity!} adet'
+                      helperText: existing != null &&
+                              _mergeMode == MergeMode.addOnTop &&
+                              _quantity != null
+                          ? 'Yeni toplam: ${ScaleBarcode.formatQuantity(existing.quantity + _quantity!, isWeighted: _isWeighted)}'
                           : null,
                     ),
                     validator: (v) {
-                      final q = int.tryParse(v?.trim() ?? '');
-                      if (q == null || q <= 0) return 'Geçerli bir adet girin';
+                      final q = _isWeighted
+                          ? ScaleBarcode.parseKgToGrams(v ?? '')
+                          : int.tryParse(v?.trim() ?? '');
+                      if (q == null || q <= 0) {
+                        return _isWeighted
+                            ? 'Geçerli bir ağırlık girin'
+                            : 'Geçerli bir adet girin';
+                      }
                       return null;
                     },
                   ),
@@ -262,11 +328,16 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
                   Wrap(
                     spacing: 8,
                     children: [
-                      for (final s in quickSteps)
-                        ActionChip(
-                          label: Text(s == pack && !{6, 12, 24}.contains(s) ? '+$s (koli)' : '+$s'),
-                          onPressed: () => _bumpQty(s),
-                        ),
+                      if (_isWeighted) ...[
+                        ActionChip(label: const Text('+1 kg'), onPressed: () => _bumpQty(1000)),
+                        ActionChip(label: const Text('+5 kg'), onPressed: () => _bumpQty(5000)),
+                        ActionChip(label: const Text('+10 kg'), onPressed: () => _bumpQty(10000)),
+                      ] else
+                        for (final s in quickSteps)
+                          ActionChip(
+                            label: Text(s == pack && !{6, 12, 24}.contains(s) ? '+$s (koli)' : '+$s'),
+                            onPressed: () => _bumpQty(s),
+                          ),
                       if (_qty.text.isNotEmpty)
                         ActionChip(
                           avatar: const Icon(Icons.backspace_outlined, size: 18),
@@ -332,14 +403,16 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
                     onTap: () => _price.selection =
                         TextSelection(baseOffset: 0, extentOffset: _price.text.length),
                     decoration: InputDecoration(
-                      labelText: _priceMode == PriceMode.unit ? 'Birim alış fiyatı (₺)' : 'Satır toplamı (₺)',
+                      labelText: _priceMode == PriceMode.unit
+                          ? (_isWeighted ? 'Kg alış fiyatı (₺/kg)' : 'Birim alış fiyatı (₺)')
+                          : 'Satır toplamı (₺)',
                       border: const OutlineInputBorder(),
-                      suffixText: '₺',
+                      suffixText: _priceMode == PriceMode.unit && _isWeighted ? '₺/kg' : '₺',
                     ),
                     validator: (v) {
                       if (Money.parseToKurus(v ?? '') == null) return 'Geçerli bir tutar girin';
                       if (_priceMode == PriceMode.lineTotal && (_quantity ?? 0) <= 0) {
-                        return 'Önce adet girin';
+                        return _isWeighted ? 'Önce ağırlık girin' : 'Önce adet girin';
                       }
                       return null;
                     },
@@ -405,9 +478,9 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
           spacing: 16,
           runSpacing: 4,
           children: [
-            Text('Stok: ${p.currentStock}'),
-            Text('Son alış: ${last == null ? '-' : '${Money.format(last.unitPriceKurus, withSymbol: true)} '
-                '(${last.quantity} ad., ${DateFormat('dd.MM.yyyy').format(last.date)})'}'),
+            Text('Stok: ${ScaleBarcode.formatQuantity(p.currentStock, isWeighted: p.isWeighted)}'),
+            Text('Son alış: ${last == null ? '-' : '${Money.format(last.unitPriceKurus, withSymbol: true)}${p.isWeighted ? '/kg' : ''} '
+                '(${ScaleBarcode.formatQuantity(last.quantity, isWeighted: p.isWeighted)}, ${DateFormat('dd.MM.yyyy').format(last.date)})'}'),
             if (p.packSize != null) Text('Koli: ${p.packSize}'),
           ],
         ),
@@ -433,10 +506,10 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
                 controller: _sellPrice,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
-                decoration: const InputDecoration(
-                  labelText: 'Satış fiyatı',
-                  suffixText: '₺',
-                  border: OutlineInputBorder(),
+                decoration: InputDecoration(
+                  labelText: _isWeighted ? 'Satış fiyatı (₺/kg)' : 'Satış fiyatı',
+                  suffixText: _isWeighted ? '₺/kg' : '₺',
+                  border: const OutlineInputBorder(),
                 ),
                 validator: (v) => (v != null && v.trim().isNotEmpty && Money.parseToKurus(v) == null)
                     ? 'Geçersiz tutar'
@@ -453,11 +526,24 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
                   labelText: 'Koli içi (ops.)',
                   border: OutlineInputBorder(),
                 ),
+                validator: (v) {
+                  if (v == null || v.trim().isEmpty) return null;
+                  final n = int.tryParse(v.trim());
+                  if (n == null || n <= 0) return 'Geçersiz sayı';
+                  return null;
+                },
               ),
             ),
           ],
         ),
-        const Divider(height: 24),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Kiloluk / tartılı ürün (terazi)'),
+          subtitle: const Text('Stok ve alış/satış gramaj (kg) olarak takip edilir'),
+          value: _isWeighted,
+          onChanged: (v) => setState(() => _isWeighted = v),
+        ),
+        const Divider(height: 16),
       ];
 
   Widget _buildComputedInfo(ThemeData theme) {

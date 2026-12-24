@@ -7,6 +7,7 @@ import 'package:sqflite/sqflite.dart';
 import '../core/csv_codec.dart';
 import '../core/money.dart';
 import '../core/text_fold.dart';
+import '../core/trusted_clock.dart';
 import '../domain/models.dart';
 import 'app_database.dart';
 
@@ -16,10 +17,14 @@ class ProductImportPlan {
   const ProductImportPlan({
     required this.products,
     required this.errors,
+    this.hasVatColumn = false,
+    this.hasWeightedColumn = false,
   });
 
   final List<Product> products;
   final List<String> errors;
+  final bool hasVatColumn;
+  final bool hasWeightedColumn;
 }
 
 class ProductImportPreview {
@@ -51,11 +56,15 @@ class BackupRestoreSummary {
     required this.products,
     required this.receipts,
     required this.stockEntries,
+    this.sales = 0,
+    this.saleItems = 0,
   });
 
   final int products;
   final int receipts;
   final int stockEntries;
+  final int sales;
+  final int saleItems;
 }
 
 /// CSV/Excel toplu ürün aktarımı ve tam JSON yedekleme/geri yükleme servisi.
@@ -120,8 +129,10 @@ class ProductTransferService {
     final barcodeIdx = colOf(['barkod', 'barcode', 'ean', 'urun kodu', 'kod', 'code']);
     final nameIdx = colOf(['urun adi', 'urun', 'name', 'isim', 'ad', 'aciklama']);
     final priceIdx = colOf(['satis fiyati', 'selling price', 'satis', 'fiyat', 'price']);
+    final vatIdx = colOf(['kdv orani', 'kdv', 'vat rate', 'vat']);
     final stockIdx = colOf(['mevcut stok', 'current stock', 'stok', 'stock', 'adet']);
     final packIdx = colOf(['koli ici', 'pack size', 'koli', 'paket', 'pack']);
+    final weightedIdx = colOf(['kiloluk', 'tartili', 'terazi', 'is weighted', 'weighted']);
 
     if (barcodeIdx == -1 || nameIdx == -1) {
       return const ProductImportPlan(
@@ -168,6 +179,20 @@ class ProductTransferService {
         sellingKurus = parsed;
       }
 
+      var vatRate = 1;
+      final vatRaw = cell(row, vatIdx);
+      if (vatRaw.isNotEmpty) {
+        final parsedVat = _parseVatRate(vatRaw);
+        if (parsedVat == null) {
+          errors.add(
+            'Satır $lineNo ($barcode): Geçersiz KDV oranı "$vatRaw" '
+            '(${Product.supportedVatRates.join(", ")} olmalı).',
+          );
+          continue;
+        }
+        vatRate = parsedVat;
+      }
+
       var stock = 0;
       final stockRaw = cell(row, stockIdx);
       if (stockRaw.isNotEmpty) {
@@ -190,19 +215,65 @@ class ProductTransferService {
         packSize = parsed;
       }
 
+      var isWeighted = false;
+      final weightedRaw = cell(row, weightedIdx);
+      if (weightedRaw.isNotEmpty) {
+        final parsedWeighted = _parseBool(weightedRaw);
+        if (parsedWeighted == null) {
+          errors.add('Satır $lineNo ($barcode): Geçersiz kiloluk değeri "$weightedRaw".');
+          continue;
+        }
+        isWeighted = parsedWeighted;
+      }
+
       byBarcode[barcode] = Product(
         barcode: barcode,
         name: name,
         sellingPriceKurus: sellingKurus,
         currentStock: stock,
         packSize: packSize,
+        vatRate: vatRate,
+        isWeighted: isWeighted,
       );
     }
 
     return ProductImportPlan(
       products: byBarcode.values.toList(),
       errors: errors,
+      hasVatColumn: vatIdx != -1,
+      hasWeightedColumn: weightedIdx != -1,
     );
+  }
+
+  /// "1", "%20", "20%", "0", "0,20" (Excel yüzde biçimi) -> desteklenen KDV oranı.
+  static int? _parseVatRate(String raw) {
+    final cleaned = raw.trim().replaceAll('%', '').replaceAll(' ', '').replaceAll(',', '.');
+    if (cleaned.isEmpty) return null;
+    int? rate = int.tryParse(cleaned);
+    if (rate == null) {
+      final d = double.tryParse(cleaned);
+      if (d == null) return null;
+      // Excel yüzde hücresi 0.01 veya 0.2 şeklinde gelebilir.
+      if (d > 0 && d < 1) {
+        final pct = (d * 100).round();
+        if ((d * 100 - pct).abs() < 1e-6) rate = pct;
+      } else if (d == d.truncateToDouble()) {
+        rate = d.toInt();
+      }
+    }
+    if (rate == null || !Product.supportedVatRates.contains(rate)) return null;
+    return rate;
+  }
+
+  static bool? _parseBool(String raw) {
+    final f = foldForSearch(raw.trim());
+    if (f == '1' || f == 'true' || f == 'evet' || f == 'kg' || f == 'kiloluk' || f == 'tartili') {
+      return true;
+    }
+    if (f == '0' || f == 'false' || f == 'hayir' || f == 'adet' || f == 'ad') {
+      return false;
+    }
+    return null;
   }
 
   Future<ProductImportPreview> previewImport(ProductImportPlan plan) async {
@@ -245,15 +316,18 @@ class ProductTransferService {
         } else if (conflictMode == ImportConflictMode.skipExisting) {
           skipped++;
         } else {
-          // Mevcut ürünün stoğu korunur; yalnızca ad, satış fiyatı ve koli güncellenir.
+          // Mevcut ürünün stoğu korunur; ad, satış fiyatı, koli ve (dosyada varsa) KDV/kiloluk güncellenir.
+          final updates = <String, Object?>{
+            'name': p.name,
+            'selling_price_kurus': p.sellingPriceKurus,
+            'pack_size': p.packSize,
+            'is_active': 1,
+            if (plan.hasVatColumn) 'vat_rate': p.vatRate,
+            if (plan.hasWeightedColumn) 'is_weighted': p.isWeighted ? 1 : 0,
+          };
           await txn.update(
             'products',
-            {
-              'name': p.name,
-              'selling_price_kurus': p.sellingPriceKurus,
-              'pack_size': p.packSize,
-              'is_active': 1,
-            },
+            updates,
             where: 'barcode = ?',
             whereArgs: [p.barcode],
           );
@@ -267,45 +341,53 @@ class ProductTransferService {
 
   /// Örnek içe aktarma CSV şablonu.
   Uint8List sampleCsvBytes() => CsvCodec.encodeBytes(const [
-        ['barkod', 'urun_adi', 'satis_fiyati', 'mevcut_stok', 'koli_ici'],
-        ['0012345', 'Örnek Şeker 1 kg', '45,90', '10', '12'],
-        ['8690000000012', 'Örnek Süt 1L', '32,50', '24', '12'],
+        ['barkod', 'urun_adi', 'satis_fiyati', 'kdv_orani', 'mevcut_stok', 'koli_ici', 'kiloluk'],
+        ['0012345', 'Örnek Şeker 1 kg', '45,90', '1', '10', '12', '0'],
+        ['8690000000012', 'Örnek Şampuan 500ml', '129,50', '20', '24', '12', '0'],
+        ['2701402', 'Örnek Biber Salçası', '150,00', '1', '5000', '', '1'],
       ]);
 
   /// Tüm ürünleri CSV olarak dışa aktarır.
   Future<Uint8List> exportProductsCsvBytes() async {
     final rows = await _appDb.db.query('products', orderBy: 'name COLLATE NOCASE');
     final table = <List<String>>[
-      ['barkod', 'urun_adi', 'satis_fiyati', 'mevcut_stok', 'koli_ici', 'aktif'],
+      ['barkod', 'urun_adi', 'satis_fiyati', 'kdv_orani', 'mevcut_stok', 'koli_ici', 'kiloluk', 'aktif'],
       for (final m in rows)
         [
           m['barcode'] as String,
           m['name'] as String,
           Money.format(m['selling_price_kurus'] as int),
+          '${(m['vat_rate'] as int?) ?? 1}',
           '${m['current_stock']}',
           m['pack_size']?.toString() ?? '',
+          ((m['is_weighted'] as int?) ?? 0) == 1 ? '1' : '0',
           (m['is_active'] as int) == 1 ? '1' : '0',
         ],
     ];
     return CsvCodec.encodeBytes(table);
   }
 
-  /// Tüm veritabanını (products, receipts, stock_entries) JSON olarak dışa aktarır.
+  /// Tüm veritabanını (products, receipts, stock_entries, sales, sale_items) JSON olarak dışa aktarır.
   Future<Uint8List> exportBackupJsonBytes() async {
     final products = await _appDb.db.query('products', orderBy: 'barcode');
     final receipts = await _appDb.db.query('receipts', orderBy: 'receipt_date');
     final entries = await _appDb.db.query('stock_entries', orderBy: 'rowid');
+    final sales = await _appDb.db.query('sales', orderBy: 'sale_date');
+    final saleItems = await _appDb.db.query('sale_items', orderBy: 'rowid');
     final payload = {
-      'version': 1,
-      'exported_at': DateTime.now().toIso8601String(),
+      'version': 2,
+      'exported_at': TrustedClock.now().toIso8601String(),
       'products': products,
       'receipts': receipts,
       'stock_entries': entries,
+      'sales': sales,
+      'sale_items': saleItems,
     };
     return Uint8List.fromList(utf8.encode(const JsonEncoder.withIndent('  ').convert(payload)));
   }
 
   /// JSON yedeğini tek transaction içinde geri yükler (mevcut tabloları değiştirir).
+  /// Hem v1 (satışsız) hem v2 (satışlı) yedek dosyalarıyla uyumludur.
   Future<BackupRestoreSummary> restoreBackupJsonBytes(Uint8List bytes) async {
     final decoded = jsonDecode(utf8.decode(bytes));
     if (decoded is! Map<String, dynamic>) {
@@ -314,14 +396,18 @@ class ProductTransferService {
     final products = (decoded['products'] as List?)?.cast<Map<String, dynamic>>();
     final receipts = (decoded['receipts'] as List?)?.cast<Map<String, dynamic>>();
     final entries = (decoded['stock_entries'] as List?)?.cast<Map<String, dynamic>>();
+    final sales = (decoded['sales'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
+    final saleItems = (decoded['sale_items'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
     if (products == null || receipts == null || entries == null) {
       throw const FormatException('Yedek dosyasında beklenen tablolar eksik.');
     }
-    if (products.isEmpty && receipts.isEmpty && entries.isEmpty) {
+    if (products.isEmpty && receipts.isEmpty && entries.isEmpty && sales.isEmpty) {
       throw const FormatException('Boş yedek dosyası ile mevcut veritabanı silinemez.');
     }
 
     await _appDb.db.transaction((txn) async {
+      await txn.delete('sale_items');
+      await txn.delete('sales');
       await txn.delete('stock_entries');
       await txn.delete('receipts');
       await txn.delete('products');
@@ -335,12 +421,20 @@ class ProductTransferService {
       for (final e in entries) {
         await txn.insert('stock_entries', Map<String, Object?>.from(e));
       }
+      for (final s in sales) {
+        await txn.insert('sales', Map<String, Object?>.from(s));
+      }
+      for (final si in saleItems) {
+        await txn.insert('sale_items', Map<String, Object?>.from(si));
+      }
     });
 
     return BackupRestoreSummary(
       products: products.length,
       receipts: receipts.length,
       stockEntries: entries.length,
+      sales: sales.length,
+      saleItems: saleItems.length,
     );
   }
 }

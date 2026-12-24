@@ -39,9 +39,15 @@ class ReceiptRepository {
         r.total_amount_kurus,
         COUNT(e.id) AS line_count,
         COALESCE(SUM(e.quantity), 0) AS total_quantity,
-        COALESCE(SUM(e.quantity * e.unit_purchase_price_kurus), 0) AS computed_total_kurus
+        COALESCE(SUM(
+          CASE WHEN p.is_weighted = 1
+            THEN (e.quantity * e.unit_purchase_price_kurus + 500) / 1000
+            ELSE e.quantity * e.unit_purchase_price_kurus
+          END
+        ), 0) AS computed_total_kurus
       FROM receipts r
       LEFT JOIN stock_entries e ON e.receipt_id = r.id
+      LEFT JOIN products p ON p.barcode = e.barcode
       GROUP BY r.id
       ORDER BY r.receipt_date DESC, r.rowid DESC
     ''');
@@ -76,7 +82,8 @@ class ReceiptRepository {
         e.barcode,
         e.quantity,
         e.unit_purchase_price_kurus,
-        p.name AS product_name
+        p.name AS product_name,
+        p.is_weighted AS is_weighted
       FROM stock_entries e
       JOIN products p ON p.barcode = e.barcode
       WHERE e.receipt_id = ?
@@ -87,6 +94,7 @@ class ReceiptRepository {
         ReceiptEntryDetail(
           entry: StockEntry.fromMap(m),
           productName: m['product_name'] as String,
+          isWeighted: ((m['is_weighted'] as int?) ?? 0) == 1,
         ),
     ];
   }

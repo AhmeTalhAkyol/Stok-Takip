@@ -9,6 +9,7 @@ import 'package:stok_takip/data/app_database.dart';
 import 'package:stok_takip/data/product_repository.dart';
 import 'package:stok_takip/data/product_transfer_service.dart';
 import 'package:stok_takip/data/receipt_repository.dart';
+import 'package:stok_takip/data/sale_repository.dart';
 import 'package:stok_takip/domain/models.dart';
 
 void main() {
@@ -145,5 +146,78 @@ void main() {
     final restoredProduct = (await products.getByBarcode('0001'))!;
     expect(restoredProduct.currentStock, 12);
     expect((await receipts.listReceipts()).length, 1);
+  });
+
+  test('tam JSON yedekleme/geri yükleme satışları da korur ve FK hatası vermez', () async {
+    final salesRepo = SaleRepository(db);
+    await products.insert(const Product(barcode: '0001', name: 'Süt', sellingPriceKurus: 3000, currentStock: 10));
+    await salesRepo.recordSale(
+      Sale(
+        id: 's-1',
+        saleDate: DateTime(2026, 12, 24, 10, 0),
+        paymentMethod: PaymentMethod.cash,
+        subtotalKurus: 6000,
+        finalTotalKurus: 6000,
+        priceAdjustmentKurus: 0,
+      ),
+      const [
+        SaleItem(
+          id: 'si-1',
+          saleId: 's-1',
+          barcode: '0001',
+          quantity: 2,
+          isWeighted: false,
+          unitPriceKurus: 3000,
+          lineTotalKurus: 6000,
+        ),
+      ],
+    );
+
+    final backupBytes = await transfer.exportBackupJsonBytes();
+
+    // Mevcut satış varken doğrudan geri yükleme FK hatası vermeden çalışmalı.
+    final summary = await transfer.restoreBackupJsonBytes(backupBytes);
+    expect(summary.products, 1);
+    expect(summary.sales, 1);
+    expect(summary.saleItems, 1);
+
+    final report = await salesRepo.getReport(
+      from: DateTime(2026, 12, 24),
+      to: DateTime(2026, 12, 25),
+    );
+    expect(report.saleCount, 1);
+    expect(report.finalTotalKurus, 6000);
+    expect((await products.getByBarcode('0001'))!.currentStock, 8);
+  });
+
+  test('CSV içe/dışa aktarma KDV oranını (%0/%1/%20) ve kiloluk bayrağını korur', () async {
+    const csv = '\uFEFFbarkod;urun_adi;satis_fiyati;kdv_orani;kiloluk\r\n'
+        '001;Şampuan;120,00;%20;0\r\n'
+        '002;Biber Salçası;150,00;1;evet\r\n'
+        '003;İstisna Ürün;50,00;0;hayır\r\n'
+        '004;Hatalı KDV;10,00;18;0\r\n';
+    final plan = transfer.parseCsvBytes(Uint8List.fromList(utf8.encode(csv)));
+    expect(plan.hasVatColumn, true);
+    expect(plan.hasWeightedColumn, true);
+    expect(plan.products.length, 3);
+    expect(plan.errors.length, 1);
+
+    await transfer.applyImport(plan, conflictMode: ImportConflictMode.skipExisting);
+    expect((await products.getByBarcode('001'))!.vatRate, 20);
+    expect((await products.getByBarcode('002'))!.isWeighted, true);
+    expect((await products.getByBarcode('003'))!.vatRate, 0);
+
+    // KDV sütunu olmayan CSV ile güncelleme yapılırsa mevcut KDV oranı (20) korunmalı.
+    const updateNoVat = 'barkod;urun_adi;satis_fiyati\r\n001;Şampuan Yeni;130,00\r\n';
+    final planNoVat = transfer.parseCsvBytes(Uint8List.fromList(utf8.encode(updateNoVat)));
+    expect(planNoVat.hasVatColumn, false);
+    await transfer.applyImport(planNoVat, conflictMode: ImportConflictMode.updateExisting);
+    final updated = (await products.getByBarcode('001'))!;
+    expect(updated.name, 'Şampuan Yeni');
+    expect(updated.vatRate, 20);
+
+    // Dışa aktarılan CSV'de kdv_orani ve kiloluk sütunları yer almalı.
+    final exported = CsvCodec.decode(utf8.decode(await transfer.exportProductsCsvBytes()));
+    expect(exported.first, containsAll(['kdv_orani', 'kiloluk']));
   });
 }

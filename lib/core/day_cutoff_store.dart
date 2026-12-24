@@ -20,12 +20,17 @@ class DayCutoffSettings {
   String get formattedCutoff =>
       '${cutoffHour.toString().padLeft(2, '0')}:${cutoffMinute.toString().padLeft(2, '0')}';
 
-  /// Aktif "Bugün (Gün Sonu)" başlangıç zamanını hesaplar.
-  DateTime currentDayStart(DateTime now) {
+  /// Planlanan kesim saatine göre (manuel kapatma hariç) aktif iş gününün başlangıcı.
+  DateTime scheduledDayStart(DateTime now) {
     final scheduledToday = DateTime(now.year, now.month, now.day, cutoffHour, cutoffMinute);
-    final clockStart = now.isBefore(scheduledToday)
+    return now.isBefore(scheduledToday)
         ? scheduledToday.subtract(const Duration(days: 1))
         : scheduledToday;
+  }
+
+  /// Aktif "Bugün (Gün Sonu)" başlangıç zamanını hesaplar.
+  DateTime currentDayStart(DateTime now) {
+    final clockStart = scheduledDayStart(now);
     if (manualPeriodStart != null && manualPeriodStart!.isAfter(clockStart)) {
       return manualPeriodStart!;
     }

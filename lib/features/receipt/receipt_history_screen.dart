@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/money.dart';
+import '../../core/scale_barcode.dart';
 import '../../data/receipt_repository.dart';
 import '../../domain/models.dart';
 
@@ -279,10 +280,16 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
                         return ListTile(
                           title: Text(item.productName),
                           subtitle: Text(
-                            '${e.barcode}  •  ${e.quantity} × ${Money.format(e.unitPurchasePriceKurus, withSymbol: true)}',
+                            '${e.barcode}  •  '
+                            '${ScaleBarcode.formatQuantity(e.quantity, isWeighted: item.isWeighted)} × '
+                            '${Money.format(e.unitPurchasePriceKurus, withSymbol: true)}'
+                            '${item.isWeighted ? '/kg' : ''}',
                           ),
                           trailing: Text(
-                            Money.format(e.lineTotalKurus, withSymbol: true),
+                            Money.format(
+                              e.lineTotalFor(isWeighted: item.isWeighted),
+                              withSymbol: true,
+                            ),
                             style: theme.textTheme.titleSmall,
                           ),
                         );

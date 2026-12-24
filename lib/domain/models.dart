@@ -1,3 +1,5 @@
+import '../core/scale_barcode.dart';
+
 class Product {
   static const List<int> supportedVatRates = [0, 1, 20];
 
@@ -63,7 +65,7 @@ class Receipt {
         id: m['id'] as String,
         supplierName: m['supplier_name'] as String,
         receiptNo: m['receipt_no'] as String?,
-        receiptDate: DateTime.parse(m['receipt_date'] as String),
+        receiptDate: DateTime.parse(m['receipt_date'] as String).toLocal(),
         totalAmountKurus: m['total_amount_kurus'] as int,
       );
 
@@ -92,6 +94,10 @@ class StockEntry {
   });
 
   int get lineTotalKurus => quantity * unitPurchasePriceKurus;
+
+  int lineTotalFor({required bool isWeighted}) => isWeighted
+      ? ScaleBarcode.lineTotalKurus(quantity, unitPurchasePriceKurus)
+      : quantity * unitPurchasePriceKurus;
 
   factory StockEntry.fromMap(Map<String, Object?> m) => StockEntry(
         id: m['id'] as String,
@@ -146,10 +152,12 @@ class ReceiptSummary {
 class ReceiptEntryDetail {
   final StockEntry entry;
   final String productName;
+  final bool isWeighted;
 
   const ReceiptEntryDetail({
     required this.entry,
     required this.productName,
+    this.isWeighted = false,
   });
 }
 
@@ -184,7 +192,7 @@ class Sale {
 
   factory Sale.fromMap(Map<String, Object?> m) => Sale(
         id: m['id'] as String,
-        saleDate: DateTime.parse(m['sale_date'] as String),
+        saleDate: DateTime.parse(m['sale_date'] as String).toLocal(),
         paymentMethod: PaymentMethod.fromDb(m['payment_method'] as String),
         subtotalKurus: m['subtotal_kurus'] as int,
         finalTotalKurus: m['final_total_kurus'] as int,

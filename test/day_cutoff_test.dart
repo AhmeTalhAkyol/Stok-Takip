@@ -44,6 +44,8 @@ void main() {
 
     final loaded = await store.load();
     expect(loaded.currentDayStart(DateTime(2026, 12, 24, 23, 0)), closedAt);
+    // Planlanan gün başlangıcı manuel kapatmadan etkilenmez (haftalık/aylık rapor kaymaz).
+    expect(loaded.scheduledDayStart(DateTime(2026, 12, 24, 23, 0)), DateTime(2026, 12, 24, 0, 0));
     // Ertesi gün 00:05'te saatlik kesim manuel kapatmadan yeni olduğu için 00:00'a geçer
     expect(loaded.currentDayStart(DateTime(2026, 12, 25, 0, 5)), DateTime(2026, 12, 25, 0, 0));
   });

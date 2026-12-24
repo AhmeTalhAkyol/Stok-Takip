@@ -71,6 +71,8 @@ class SyncResult {
     required this.pulledProducts,
     required this.pulledReceipts,
     required this.pulledEntries,
+    this.pushedSales = 0,
+    this.pulledSales = 0,
   });
 
   final int pushedProducts;
@@ -79,6 +81,8 @@ class SyncResult {
   final int pulledProducts;
   final int pulledReceipts;
   final int pulledEntries;
+  final int pushedSales;
+  final int pulledSales;
 }
 
 /// Çevrim dışı öncelikli, çoklu cihaz uyumlu Supabase PostgREST senkronizasyon servisi.
@@ -143,11 +147,20 @@ class SupabaseSyncService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Map<String, String> _headers(SupabaseConfig config, {String? prefer}) => {
+  Map<String, String> _headers(
+    SupabaseConfig config, {
+    String? prefer,
+    String? range,
+  }) =>
+      {
         'apikey': config.anonKey.trim(),
         'Authorization': 'Bearer ${config.anonKey.trim()}',
         'Content-Type': 'application/json',
         'Prefer': ?prefer,
+        if (range != null) ...{
+          'Range-Unit': 'items',
+          'Range': range,
+        },
       };
 
   /// Supabase bağlantısının ve `products` tablosunun erişilebilir olduğunu doğrular.
@@ -199,6 +212,8 @@ class SupabaseSyncService extends ChangeNotifier {
         pulledProducts: pulled.$1,
         pulledReceipts: pulled.$2,
         pulledEntries: pulled.$3,
+        pushedSales: pushed.$4,
+        pulledSales: pulled.$4,
       );
     } finally {
       _syncing = false;
@@ -227,6 +242,8 @@ class SupabaseSyncService extends ChangeNotifier {
         pulledProducts: pulled.$1,
         pulledReceipts: pulled.$2,
         pulledEntries: pulled.$3,
+        pushedSales: 0,
+        pulledSales: pulled.$4,
       );
     } finally {
       _syncing = false;
@@ -234,7 +251,7 @@ class SupabaseSyncService extends ChangeNotifier {
     }
   }
 
-  Future<(int, int, int)> _push(SupabaseConfig config) async {
+  Future<(int, int, int, int)> _push(SupabaseConfig config) async {
     final products = await _appDb.db.query('products');
     final receipts = await _appDb.db.query('receipts');
     final entries = await _appDb.db.query('stock_entries');
@@ -250,7 +267,9 @@ class SupabaseSyncService extends ChangeNotifier {
             'barcode': p['barcode'],
             'name': p['name'],
             'selling_price_kurus': p['selling_price_kurus'],
-            'pack_size': p['pack_size'],
+            'pack_size': (p['pack_size'] as int?) != null && (p['pack_size'] as int) > 0
+                ? p['pack_size']
+                : null,
             'vat_rate': (p['vat_rate'] as int?) ?? 1,
             'is_weighted': ((p['is_weighted'] as int?) ?? 0) == 1,
             'is_active': (p['is_active'] as int) == 1,
@@ -266,11 +285,18 @@ class SupabaseSyncService extends ChangeNotifier {
     }
 
     if (receipts.isNotEmpty) {
+      final body = [
+        for (final r in receipts)
+          {
+            ...r,
+            'receipt_date': DateTime.parse(r['receipt_date'] as String).toUtc().toIso8601String(),
+          },
+      ];
       await _postRows(
         config,
         'receipts',
         'id',
-        receipts,
+        body,
         resolution: 'ignore-duplicates',
       );
     }
@@ -286,11 +312,18 @@ class SupabaseSyncService extends ChangeNotifier {
     }
 
     if (sales.isNotEmpty) {
+      final body = [
+        for (final s in sales)
+          {
+            ...s,
+            'sale_date': DateTime.parse(s['sale_date'] as String).toUtc().toIso8601String(),
+          },
+      ];
       await _postRows(
         config,
         'sales',
         'id',
-        sales,
+        body,
         resolution: 'ignore-duplicates',
       );
     }
@@ -317,8 +350,12 @@ class SupabaseSyncService extends ChangeNotifier {
       );
     }
 
-    return (products.length, receipts.length, entries.length);
+    return (products.length, receipts.length, entries.length, sales.length);
   }
+
+  static const int _pushBatchSize = 500;
+  static const int _pullPageSize = 1000;
+  static const int _maxPullPages = 200; // en fazla 200.000 satır/tablo (sonsuz döngü koruması)
 
   Future<void> _postRows(
     SupabaseConfig config,
@@ -328,36 +365,40 @@ class SupabaseSyncService extends ChangeNotifier {
     required String resolution,
   }) async {
     final uri = Uri.parse('${config.normalizedUrl}/rest/v1/$table?on_conflict=$conflictColumn');
-    final resp = await _client.post(
-      uri,
-      headers: _headers(config, prefer: 'resolution=$resolution,return=minimal'),
-      body: jsonEncode(rows),
-    );
-    if (resp.statusCode < 200 || resp.statusCode >= 300) {
-      throw StateError('$table gönderilemedi (${resp.statusCode}): ${resp.body}');
+    for (var offset = 0; offset < rows.length; offset += _pushBatchSize) {
+      final end = (offset + _pushBatchSize < rows.length) ? offset + _pushBatchSize : rows.length;
+      final batch = rows.sublist(offset, end);
+      final resp = await _client.post(
+        uri,
+        headers: _headers(config, prefer: 'resolution=$resolution,return=minimal'),
+        body: jsonEncode(batch),
+      );
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        throw StateError('$table gönderilemedi (${resp.statusCode}): ${resp.body}');
+      }
     }
   }
 
-  Future<(int, int, int)> _pull(SupabaseConfig config) async {
+  Future<(int, int, int, int)> _pull(SupabaseConfig config) async {
     final products = await _fetchTable(
       config,
-      'products?select=barcode,name,selling_price_kurus,current_stock,pack_size,vat_rate,is_weighted,is_active',
+      'products?select=barcode,name,selling_price_kurus,current_stock,pack_size,vat_rate,is_weighted,is_active&order=barcode.asc',
     );
     final receipts = await _fetchTable(
       config,
-      'receipts?select=id,supplier_name,receipt_no,receipt_date,total_amount_kurus',
+      'receipts?select=id,supplier_name,receipt_no,receipt_date,total_amount_kurus&order=id.asc',
     );
     final entries = await _fetchTable(
       config,
-      'stock_entries?select=id,receipt_id,barcode,quantity,unit_purchase_price_kurus',
+      'stock_entries?select=id,receipt_id,barcode,quantity,unit_purchase_price_kurus&order=id.asc',
     );
     final sales = await _fetchTableOptional(
       config,
-      'sales?select=id,sale_date,payment_method,subtotal_kurus,final_total_kurus,price_adjustment_kurus',
+      'sales?select=id,sale_date,payment_method,subtotal_kurus,final_total_kurus,price_adjustment_kurus&order=id.asc',
     );
     final saleItems = await _fetchTableOptional(
       config,
-      'sale_items?select=id,sale_id,barcode,quantity,is_weighted,unit_price_kurus,line_total_kurus',
+      'sale_items?select=id,sale_id,barcode,quantity,is_weighted,unit_price_kurus,line_total_kurus&order=id.asc',
     );
 
     await _appDb.db.transaction((txn) async {
@@ -391,7 +432,7 @@ class SupabaseSyncService extends ChangeNotifier {
             'id': r['id'] as String,
             'supplier_name': r['supplier_name'] as String,
             'receipt_no': r['receipt_no'] as String?,
-            'receipt_date': r['receipt_date'] as String,
+            'receipt_date': DateTime.parse(r['receipt_date'] as String).toLocal().toIso8601String(),
             'total_amount_kurus': (r['total_amount_kurus'] as num).toInt(),
           },
           conflictAlgorithm: ConflictAlgorithm.ignore,
@@ -417,7 +458,7 @@ class SupabaseSyncService extends ChangeNotifier {
           'sales',
           {
             'id': s['id'] as String,
-            'sale_date': s['sale_date'] as String,
+            'sale_date': DateTime.parse(s['sale_date'] as String).toLocal().toIso8601String(),
             'payment_method': s['payment_method'] as String,
             'subtotal_kurus': (s['subtotal_kurus'] as num).toInt(),
             'final_total_kurus': (s['final_total_kurus'] as num).toInt(),
@@ -447,7 +488,7 @@ class SupabaseSyncService extends ChangeNotifier {
       }
     });
 
-    return (products.length, receipts.length, entries.length);
+    return (products.length, receipts.length, entries.length, sales.length);
   }
 
   Future<List<Map<String, dynamic>>> _fetchTableOptional(
@@ -459,15 +500,34 @@ class SupabaseSyncService extends ChangeNotifier {
     }
   }
 
+  /// PostgREST'in varsayılan 1000 satır sınırını aşmak için `Range` başlığıyla
+  /// sayfa sayfa tüm kayıtları çeker.
   Future<List<Map<String, dynamic>>> _fetchTable(SupabaseConfig config, String query) async {
     final uri = Uri.parse('${config.normalizedUrl}/rest/v1/$query');
-    final resp = await _client.get(uri, headers: _headers(config));
-    await TrustedClock.syncFromHttpDate(resp.headers['date'], appDb: _appDb);
-    if (resp.statusCode < 200 || resp.statusCode >= 300) {
-      throw StateError('Veri çekilemedi (${resp.statusCode}): ${resp.body}');
+    final all = <Map<String, dynamic>>[];
+
+    for (var page = 0; page < _maxPullPages; page++) {
+      final from = page * _pullPageSize;
+      final to = from + _pullPageSize - 1;
+      final resp = await _client.get(
+        uri,
+        headers: _headers(config, range: '$from-$to'),
+      );
+      if (page == 0) {
+        await TrustedClock.syncFromHttpDate(resp.headers['date'], appDb: _appDb);
+      }
+      // Tam 1000'in katı satır varsa bir sonraki sayfada PostgREST 416 döner -> normal bitiş.
+      if (resp.statusCode == 416) break;
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        throw StateError('Veri çekilemedi (${resp.statusCode}): ${resp.body}');
+      }
+      final decoded = jsonDecode(resp.body);
+      if (decoded is! List) break;
+      final chunk = decoded.cast<Map<String, dynamic>>();
+      all.addAll(chunk);
+      if (chunk.length < _pullPageSize) break;
     }
-    final decoded = jsonDecode(resp.body);
-    if (decoded is! List) return const [];
-    return decoded.cast<Map<String, dynamic>>();
+
+    return all;
   }
 }

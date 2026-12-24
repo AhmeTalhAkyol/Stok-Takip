@@ -35,12 +35,13 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
   (DateTime, DateTime) _rangeFor(ReportPeriod period, DayCutoffSettings cutoff) {
     final now = TrustedClock.now();
     final dayStart = cutoff.currentDayStart(now);
+    final scheduledStart = cutoff.scheduledDayStart(now);
     final dayEnd = cutoff.currentDayEnd(now);
-    final businessDate = cutoff.cutoffHour >= 12 ? dayEnd : dayStart;
+    final businessDate = cutoff.cutoffHour >= 12 ? dayEnd : scheduledStart;
     return switch (period) {
       ReportPeriod.today => (dayStart, dayEnd),
-      ReportPeriod.week => (dayStart.subtract(const Duration(days: 6)), dayEnd),
-      ReportPeriod.month => (dayStart.subtract(Duration(days: businessDate.day - 1)), dayEnd),
+      ReportPeriod.week => (scheduledStart.subtract(const Duration(days: 6)), dayEnd),
+      ReportPeriod.month => (scheduledStart.subtract(Duration(days: businessDate.day - 1)), dayEnd),
     };
   }
 

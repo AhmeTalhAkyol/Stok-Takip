@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/trusted_clock.dart';
 import '../../data/product_transfer_service.dart';
 import '../../data/supabase_sync_service.dart';
 
@@ -79,9 +80,9 @@ class _DataTransferScreenState extends State<DataTransferScreen> {
       await _loadSupabaseConfig();
       _showSnack(
         pullOnly
-            ? 'Buluttan çekildi: ${r.pulledProducts} ürün, ${r.pulledReceipts} fiş.'
+            ? 'Buluttan çekildi: ${r.pulledProducts} ürün, ${r.pulledReceipts} fiş, ${r.pulledSales} satış.'
             : 'Senkronize edildi: ${r.pushedProducts} ürün gönderildi, '
-                '${r.pulledProducts} ürün / ${r.pulledReceipts} fiş güncel.',
+                '${r.pulledProducts} ürün / ${r.pulledReceipts} fiş / ${r.pulledSales} satış güncel.',
       );
     } catch (e) {
       _showSnack('Senkronizasyon hatası: $e', isError: true);
@@ -171,7 +172,7 @@ class _DataTransferScreenState extends State<DataTransferScreen> {
     setState(() => _busy = true);
     try {
       final bytes = await context.read<ProductTransferService>().exportProductsCsvBytes();
-      final stamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
+      final stamp = DateFormat('yyyyMMdd_HHmm').format(TrustedClock.now());
       final uri = await FilePicker.saveFile(
         dialogTitle: 'Ürün listesini CSV olarak kaydet',
         fileName: 'urunler_$stamp.csv',
@@ -191,7 +192,7 @@ class _DataTransferScreenState extends State<DataTransferScreen> {
     setState(() => _busy = true);
     try {
       final bytes = await context.read<ProductTransferService>().exportBackupJsonBytes();
-      final stamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
+      final stamp = DateFormat('yyyyMMdd_HHmm').format(TrustedClock.now());
       final uri = await FilePicker.saveFile(
         dialogTitle: 'Tam veritabanı yedeğini kaydet',
         fileName: 'stok_takip_yedek_$stamp.json',
@@ -224,7 +225,7 @@ class _DataTransferScreenState extends State<DataTransferScreen> {
           title: const Text('Yedekten geri yüklensin mi?'),
           content: Text(
             '"${file.name}" dosyası geri yüklenecek. '
-            'Mevcut tüm ürünler, fişler ve alış kayıtları bu yedekteki verilerle değiştirilir.',
+            'Mevcut tüm ürünler, fişler, alış ve satış kayıtları bu yedekteki verilerle değiştirilir.',
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Vazgeç')),
@@ -238,7 +239,8 @@ class _DataTransferScreenState extends State<DataTransferScreen> {
       final summary = await service.restoreBackupJsonBytes(bytes);
       _showSnack(
         'Yedek yüklendi: ${summary.products} ürün, '
-        '${summary.receipts} fiş, ${summary.stockEntries} alış satırı.',
+        '${summary.receipts} fiş, ${summary.stockEntries} alış satırı, '
+        '${summary.sales} satış.',
       );
     } catch (e) {
       _showSnack('Geri yükleme başarısız: $e', isError: true);
@@ -269,7 +271,8 @@ class _DataTransferScreenState extends State<DataTransferScreen> {
                       Text('Toplu Ürün Yükle (CSV / Excel)', style: theme.textTheme.titleMedium),
                       const SizedBox(height: 6),
                       const Text(
-                        'Beklenen sütunlar: barkod, urun_adi, satis_fiyati (opsiyonel: mevcut_stok, koli_ici). '
+                        'Beklenen sütunlar: barkod, urun_adi, satis_fiyati (opsiyonel: kdv_orani [0/1/20], '
+                        'mevcut_stok, koli_ici, kiloluk [0/1]). '
                         'Baştaki sıfırları korumak için Excel\'de barkod sütununu "Metin" biçiminde tutun.',
                       ),
                       const SizedBox(height: 12),
@@ -325,7 +328,7 @@ class _DataTransferScreenState extends State<DataTransferScreen> {
                       Text('Tam Veritabanı Yedeği (JSON)', style: theme.textTheme.titleMedium),
                       const SizedBox(height: 6),
                       const Text(
-                        'Ürünler, fişler ve tüm alış kayıtlarını tek dosyada yedekler veya geri yükler.',
+                        'Ürünler, fişler, alış ve satış kayıtlarını tek dosyada yedekler veya geri yükler.',
                       ),
                       const SizedBox(height: 12),
                       Wrap(

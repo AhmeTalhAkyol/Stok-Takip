@@ -6,9 +6,11 @@ import 'package:stok_takip/features/receipt/receipt_draft.dart';
 
 Future<LineEntryResult?> _open(
   WidgetTester tester, {
+  String barcode = '0012345',
   Product? product,
   LastPurchase? last,
   DraftLine? existing,
+  int? initialWeightGrams,
   required Future<void> Function() interact,
 }) async {
   LineEntryResult? result;
@@ -19,8 +21,14 @@ Future<LineEntryResult?> _open(
         body: Center(
           child: ElevatedButton(
             onPressed: () async {
-              result = await showLineEntrySheet(context,
-                  barcode: '0012345', product: product, lastPurchase: last, existingLine: existing);
+              result = await showLineEntrySheet(
+                context,
+                barcode: barcode,
+                product: product,
+                lastPurchase: last,
+                existingLine: existing,
+                initialWeightGrams: initialWeightGrams,
+              );
             },
             child: const Text('open'),
           ),
@@ -120,5 +128,90 @@ void main() {
     });
     expect(r!.unitPriceKurus, 12000);
     expect(r.vatRate, 20);
+  });
+
+  testWidgets('KDV hariç modunda birim/satır toplamı geçişi çift KDV eklemez', (tester) async {
+    const cosmetic = Product(barcode: '0012345', name: 'Şampuan', vatRate: 20);
+    final r = await _open(tester, product: cosmetic, interact: () async {
+      await tester.tap(find.text('+6'));
+      await tester.tap(find.text('KDV hariç'));
+      await tester.pump();
+      await tester.enterText(find.widgetWithText(TextFormField, 'Birim alış fiyatı (₺)'), '100');
+      await tester.pump();
+      // Birim -> Satır toplamı -> Birim geçişlerinde KDV tekrar binmemeli
+      await tester.tap(find.text('Satır toplamı'));
+      await tester.pump();
+      expect(find.textContaining('birim 120,00 ₺'), findsOneWidget);
+      expect(find.textContaining('toplam 720,00 ₺'), findsOneWidget);
+      await tester.tap(find.text('Birim fiyat'));
+      await tester.pump();
+      expect(find.textContaining('birim 120,00 ₺'), findsOneWidget);
+      await tester.tap(find.text('Taslağa ekle'));
+    });
+    expect(r!.unitPriceKurus, 12000);
+  });
+
+  testWidgets('yeni üründe koli içi 0 kabul edilmez', (tester) async {
+    final r = await _open(tester, interact: () async {
+      await tester.enterText(find.widgetWithText(TextFormField, 'Ürün adı *'), 'Yeni Ürün');
+      await tester.enterText(find.widgetWithText(TextFormField, 'Koli içi (ops.)'), '0');
+      await tester.enterText(find.widgetWithText(TextFormField, 'Adet'), '3');
+      await tester.enterText(find.widgetWithText(TextFormField, 'Birim alış fiyatı (₺)'), '10');
+      await tester.tap(find.text('Ürünü oluştur ve ekle'));
+      await tester.pump();
+      expect(find.text('Geçersiz sayı'), findsOneWidget);
+      await tester.tap(find.text('Vazgeç'));
+    });
+    expect(r, isNull);
+  });
+
+  testWidgets('terazi barkodunda ağırlık (kg) otomatik dolar ve satır toplamı gramajdan hesaplanır',
+      (tester) async {
+    const salca = Product(
+      barcode: '2701402',
+      name: 'Biber Salçası',
+      currentStock: 2000,
+      isWeighted: true,
+    );
+    final lastWeighted = LastPurchase(DateTime(2026, 12, 1), 5000, 15000);
+    final r = await _open(
+      tester,
+      barcode: '2701402',
+      product: salca,
+      last: lastWeighted,
+      initialWeightGrams: 1012,
+      interact: () async {
+        expect(find.text('1,012'), findsOneWidget);
+        expect(find.text('Stok: 2,000 kg'), findsOneWidget);
+        expect(find.text('Satır toplamı: 151,80 ₺'), findsOneWidget);
+        await tester.tap(find.text('Taslağa ekle'));
+      },
+    );
+    expect(r!.quantity, 1012);
+    expect(r.unitPriceKurus, 15000);
+    expect(r.isWeighted, true);
+  });
+
+  testWidgets('kayıtsız terazi ürünü okutulunca kiloluk otomatik seçili gelir', (tester) async {
+    final r = await _open(
+      tester,
+      barcode: '2701402',
+      initialWeightGrams: 1500,
+      interact: () async {
+        expect(find.text('1,500'), findsOneWidget);
+        await tester.enterText(find.widgetWithText(TextFormField, 'Ürün adı *'), 'Domates Salçası');
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Kg alış fiyatı (₺/kg)'),
+          '100',
+        );
+        await tester.pump();
+        expect(find.text('Satır toplamı: 150,00 ₺'), findsOneWidget);
+        await tester.tap(find.text('Ürünü oluştur ve ekle'));
+      },
+    );
+    expect(r!.isWeighted, true);
+    expect(r.quantity, 1500);
+    expect(r.newProduct!.isWeighted, true);
+    expect(r.newProduct!.barcode, '2701402');
   });
 }

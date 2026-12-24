@@ -22,6 +22,7 @@ class _HomeScreenState extends State<HomeScreen> {
   int _index = 0;
   int _searchRefreshTick = 0;
   int _historyRefreshTick = 0;
+  int _clockSyncTick = 0;
   Timer? _syncTimer;
 
   @override
@@ -42,12 +43,15 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!mounted) return;
     final appDb = context.read<AppDatabase>();
     final sync = context.read<SupabaseSyncService>();
-    await TrustedClock.syncFromNetwork(appDb: appDb);
+    final clockUpdated = await TrustedClock.syncFromNetwork(appDb: appDb);
     final res = await sync.tryAutoSync();
-    if (res != null && mounted) {
+    if (mounted && (clockUpdated || res != null)) {
       setState(() {
-        _searchRefreshTick++;
-        _historyRefreshTick++;
+        if (clockUpdated) _clockSyncTick++;
+        if (res != null) {
+          _searchRefreshTick++;
+          _historyRefreshTick++;
+        }
       });
     }
   }
@@ -72,7 +76,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final pages = [
       ProductSearchScreen(refreshTick: _searchRefreshTick),
       SalesScreen(isActive: _index == 1),
-      const ReceiptStartScreen(),
+      ReceiptStartScreen(clockSyncTick: _clockSyncTick),
       ReceiptHistoryScreen(refreshTick: _historyRefreshTick),
     ];
     final wide = MediaQuery.sizeOf(context).width >= 700;

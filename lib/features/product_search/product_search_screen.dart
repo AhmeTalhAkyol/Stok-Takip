@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/barcode_scanner_view.dart';
 import '../../core/money.dart';
 import '../../core/scale_barcode.dart';
 import '../../core/theme_controller.dart';
@@ -93,6 +94,16 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
     if (mounted) await _load();
   }
 
+  Future<void> _scanBarcode() async {
+    _focus.unfocus();
+    final code = await scanSingleBarcode(context, title: 'Barkod ile Ürün Ara');
+    if (code == null || !mounted) return;
+    _debounce?.cancel();
+    _controller.text = code;
+    _controller.selection = TextSelection.collapsed(offset: code.length);
+    await _load(code);
+  }
+
   Future<void> _createProduct() async {
     final repo = context.read<ProductRepository>();
     final messenger = ScaffoldMessenger.of(context);
@@ -179,7 +190,11 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
                   onSubmitted: _onSubmitted,
                   decoration: InputDecoration(
                     hintText: 'Ürün adı veya barkod',
-                    prefixIcon: const Icon(Icons.qr_code_scanner),
+                    prefixIcon: IconButton(
+                      tooltip: 'Kamera ile barkod okut',
+                      icon: const Icon(Icons.qr_code_scanner),
+                      onPressed: _scanBarcode,
+                    ),
                     border: const OutlineInputBorder(),
                     suffixIcon: _controller.text.isEmpty
                         ? null
@@ -313,8 +328,15 @@ class _ProductCard extends StatelessWidget {
                 Row(
                   children: [
                     _Info(label: 'Son alış tarihi', value: DateFormat('dd.MM.yyyy').format(last.date)),
-                    _Info(label: 'Son alış adedi', value: '${last.quantity}'),
-                    _Info(label: 'Birim alış', value: Money.format(last.unitPriceKurus, withSymbol: true)),
+                    _Info(
+                      label: p.isWeighted ? 'Son alış (kg)' : 'Son alış adedi',
+                      value: ScaleBarcode.formatQuantity(last.quantity, isWeighted: p.isWeighted),
+                    ),
+                    _Info(
+                      label: p.isWeighted ? 'Kg alış' : 'Birim alış',
+                      value: '${Money.format(last.unitPriceKurus, withSymbol: true)}'
+                          '${p.isWeighted ? '/kg' : ''}',
+                    ),
                   ],
                 ),
             ],

@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/barcode_scanner_view.dart';
 import '../../core/money.dart';
+import '../../core/scale_barcode.dart';
 import '../../data/draft_store.dart';
 import '../../data/product_repository.dart';
 import '../../data/receipt_repository.dart';
@@ -108,19 +109,23 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
     }
   }
 
-  /// Barkod paneli: ürün bilgisi / yeni ürün, adet, fiyat, birleştirme seçeneği.
+  /// Barkod paneli: ürün bilgisi / yeni ürün, adet/ağırlık, fiyat, birleştirme seçeneği.
+  /// Terazi etiketi okutulduysa 7 haneli ürün anahtarı ve gramaj otomatik çözülür.
   Future<void> _showLineSheet(String code) async {
     final repo = context.read<ProductRepository>();
     final messenger = ScaffoldMessenger.of(context);
-    final product = await repo.getByBarcode(code);
-    final last = product == null ? null : await repo.lastPurchase(code);
+    final scale = ScaleBarcode.tryParse(code);
+    final lookupBarcode = scale?.productKey ?? code;
+    final product = await repo.getByBarcode(lookupBarcode);
+    final last = product == null ? null : await repo.lastPurchase(lookupBarcode);
     if (!mounted) return;
     final result = await showLineEntrySheet(
       context,
-      barcode: code,
+      barcode: lookupBarcode,
       product: product,
       lastPurchase: last,
-      existingLine: draft.lineFor(code),
+      existingLine: draft.lineFor(lookupBarcode),
+      initialWeightGrams: scale?.weightGrams,
     );
     if (result == null) return;
     if (result.newProduct != null) {
@@ -130,8 +135,9 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
         messenger.showSnackBar(SnackBar(content: Text('Ürün oluşturulamadı: $e')));
         return;
       }
-    } else if (product != null && product.vatRate != result.vatRate) {
-      // Mal kabulde KDV oranı değiştirildiyse ürün kartında da hatırla.
+    } else if (product != null &&
+        (product.vatRate != result.vatRate || product.isWeighted != result.isWeighted)) {
+      // Mal kabulde KDV oranı veya kiloluk bilgisi değiştiyse ürün kartında da hatırla.
       await repo.update(Product(
         barcode: product.barcode,
         name: product.name,
@@ -139,18 +145,19 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
         currentStock: product.currentStock,
         packSize: product.packSize,
         vatRate: result.vatRate,
-        isWeighted: product.isWeighted,
+        isWeighted: result.isWeighted,
         isActive: product.isActive,
       ));
     }
-    if (result.mergeMode == MergeMode.addOnTop && draft.lineFor(code) != null) {
-      draft.addToLine(code, result.quantity, result.unitPriceKurus);
+    if (result.mergeMode == MergeMode.addOnTop && draft.lineFor(lookupBarcode) != null) {
+      draft.addToLine(lookupBarcode, result.quantity, result.unitPriceKurus);
     } else {
       draft.putLine(DraftLine(
-        barcode: code,
+        barcode: lookupBarcode,
         productName: result.productName,
         quantity: result.quantity,
         unitPriceKurus: result.unitPriceKurus,
+        isWeighted: result.isWeighted,
       ));
     }
   }
@@ -321,7 +328,10 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
                             onTap: () => _onLineTap(l.barcode),
                             title: Text(l.productName),
                             subtitle: Text(
-                                '${l.barcode}  •  ${l.quantity} × ${Money.format(l.unitPriceKurus)}'),
+                              '${l.barcode}  •  '
+                              '${ScaleBarcode.formatQuantity(l.quantity, isWeighted: l.isWeighted)} × '
+                              '${Money.format(l.unitPriceKurus)}${l.isWeighted ? ' ₺/kg' : ''}',
+                            ),
                             trailing: Text(Money.format(l.lineTotalKurus, withSymbol: true),
                                 style: theme.textTheme.titleSmall),
                           ),

@@ -1,7 +1,15 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:stok_takip/data/app_database.dart';
+import 'package:stok_takip/data/product_repository.dart';
+import 'package:stok_takip/data/receipt_repository.dart';
+import 'package:stok_takip/domain/models.dart';
 import 'package:stok_takip/features/receipt/receipt_draft.dart';
 
 void main() {
+  sqfliteFfiInit();
+  databaseFactory = databaseFactoryFfi;
+
   test('taslak: ekle, üstüne ekle, güncelle, sil, toplam', () {
     final d = ReceiptDraft(supplierName: 'A', receiptDate: DateTime(2026, 1, 1));
     expect(d.id.length, 36); // UUID
@@ -16,5 +24,45 @@ void main() {
     d.removeLine('002');
     expect(d.totalKurus, 4800);
     expect(d.totalQuantity, 24);
+  });
+
+  test('kiloluk ürün mal kabul taslağı, fiş onayı ve fiş geçmişi gramajdan doğru hesaplanır',
+      () async {
+    final db = await AppDatabase.open(path: inMemoryDatabasePath);
+    addTearDown(db.close);
+    final products = ProductRepository(db);
+    final receipts = ReceiptRepository(db);
+
+    await products.insert(const Product(
+      barcode: '2701402',
+      name: 'Biber Salçası',
+      sellingPriceKurus: 20000,
+      currentStock: 500, // 0,500 kg
+      isWeighted: true,
+    ));
+
+    final draft = ReceiptDraft(supplierName: 'Toptancı', receiptDate: DateTime(2026, 12, 24));
+    draft.putLine(DraftLine(
+      barcode: '2701402',
+      productName: 'Biber Salçası',
+      quantity: 1012, // 1,012 kg
+      unitPriceKurus: 15000, // 150,00 TL/kg
+      isWeighted: true,
+    ));
+    expect(draft.totalKurus, 15180); // 151,80 TL
+
+    final (receipt, entries) = draft.toRecords(totalAmountKurus: 15180);
+    await receipts.confirmReceipt(receipt, entries);
+
+    expect((await products.getByBarcode('2701402'))!.currentStock, 1512);
+
+    final summaries = await receipts.listReceipts();
+    expect(summaries.length, 1);
+    expect(summaries.first.computedTotalKurus, 15180);
+    expect(summaries.first.differenceKurus, 0);
+
+    final details = await receipts.getEntries(receipt.id);
+    expect(details.single.isWeighted, true);
+    expect(details.single.entry.lineTotalFor(isWeighted: true), 15180);
   });
 }

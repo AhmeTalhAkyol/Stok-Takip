@@ -246,3 +246,62 @@ class _ScanWindowPainter extends CustomPainter {
   bool shouldRepaint(covariant _ScanWindowPainter oldDelegate) =>
       oldDelegate.rect != rect || oldDelegate.borderColor != borderColor;
 }
+
+/// Tek bir barkod okutup sonucu döndüren tam ekran kamera tarayıcısı.
+Future<String?> scanSingleBarcode(BuildContext context, {String title = 'Barkod Okut'}) {
+  return Navigator.of(context).push<String>(
+    MaterialPageRoute(builder: (_) => _SingleBarcodeScanScreen(title: title)),
+  );
+}
+
+class _SingleBarcodeScanScreen extends StatefulWidget {
+  const _SingleBarcodeScanScreen({required this.title});
+  final String title;
+
+  @override
+  State<_SingleBarcodeScanScreen> createState() => _SingleBarcodeScanScreenState();
+}
+
+class _SingleBarcodeScanScreenState extends State<_SingleBarcodeScanScreen> {
+  final _controller = MobileScannerController(
+    detectionSpeed: DetectionSpeed.normal,
+    detectionTimeoutMs: 100,
+    autoZoom: true,
+    formats: BarcodeValidator.retailFormats,
+  );
+  bool _popped = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onScanned(String code) {
+    if (_popped || !mounted) return;
+    _popped = true;
+    Navigator.of(context).pop(code);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.title),
+        actions: [
+          IconButton(
+            tooltip: 'Fener',
+            icon: const Icon(Icons.flashlight_on_outlined),
+            onPressed: () => _controller.toggleTorch(),
+          ),
+        ],
+      ),
+      body: BarcodeScannerView(
+        controller: _controller,
+        onValidBarcode: _onScanned,
+        permissionDeniedMessage:
+            'Kamera izni verilmedi. Lütfen uygulama ayarlarından kamera iznini açın.',
+      ),
+    );
+  }
+}

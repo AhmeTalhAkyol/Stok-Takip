@@ -1,7 +1,8 @@
 import 'package:flutter/foundation.dart';
-
-import '../../domain/models.dart';
 import 'package:uuid/uuid.dart';
+
+import '../../core/scale_barcode.dart';
+import '../../domain/models.dart';
 
 /// Taslak fişteki bir satır (henüz veritabanına yazılmadı).
 class DraftLine {
@@ -10,20 +11,25 @@ class DraftLine {
     required this.productName,
     required this.quantity,
     required this.unitPriceKurus,
+    this.isWeighted = false,
   });
 
   final String barcode;
   final String productName;
-  int quantity;
-  int unitPriceKurus;
+  int quantity; // adetli: adet, kiloluk: gram
+  int unitPriceKurus; // adetli: ₺/adet, kiloluk: ₺/kg (kuruş)
+  final bool isWeighted;
 
-  int get lineTotalKurus => quantity * unitPriceKurus;
+  int get lineTotalKurus => isWeighted
+      ? ScaleBarcode.lineTotalKurus(quantity, unitPriceKurus)
+      : quantity * unitPriceKurus;
 
   Map<String, Object?> toJson() => {
         'barcode': barcode,
         'productName': productName,
         'quantity': quantity,
         'unitPriceKurus': unitPriceKurus,
+        'isWeighted': isWeighted,
       };
 
   factory DraftLine.fromJson(Map<String, dynamic> j) => DraftLine(
@@ -31,6 +37,7 @@ class DraftLine {
         productName: j['productName'] as String,
         quantity: j['quantity'] as int,
         unitPriceKurus: j['unitPriceKurus'] as int,
+        isWeighted: (j['isWeighted'] as bool?) ?? false,
       );
 }
 

@@ -27,61 +27,123 @@ class SaleRepository {
 
   /// Belirli tarih aralığındaki (gün sonu / haftalık / aylık) satış özetini ve
   /// ürün bazında satılan kg/adet toplamlarını döndürür.
+  ///
+  /// Not: Eski/senkronize kayıtlarda UTC (`+00:00` / `Z`) veya yerel ISO tarihler
+  /// karışık bulunabileceğinden SQLite'tan ±1 günlük güvenlik payıyla çekilip
+  /// kesin aralık kontrolü yerel `DateTime` üzerinden yapılır.
   Future<SalesReportSummary> getReport({
     required DateTime from,
     required DateTime to,
   }) async {
-    final fromIso = from.toIso8601String();
-    final toIso = to.toIso8601String();
+    final fromLocal = from.toLocal();
+    final toLocal = to.toLocal();
+    final sqlFrom = fromLocal.subtract(const Duration(days: 1)).toIso8601String();
+    final sqlTo = toLocal.add(const Duration(days: 1)).toIso8601String();
 
-    final aggRows = await _appDb.db.rawQuery('''
+    final saleRows = await _appDb.db.rawQuery('''
       SELECT
-        COUNT(*) AS sale_count,
-        COALESCE(SUM(subtotal_kurus), 0) AS subtotal_kurus,
-        COALESCE(SUM(final_total_kurus), 0) AS final_total_kurus,
-        COALESCE(SUM(price_adjustment_kurus), 0) AS total_adjustment_kurus,
-        COALESCE(SUM(CASE WHEN price_adjustment_kurus != 0 THEN 1 ELSE 0 END), 0) AS adjusted_count,
-        COALESCE(SUM(CASE WHEN payment_method = 'cash' THEN final_total_kurus ELSE 0 END), 0) AS cash_total,
-        COALESCE(SUM(CASE WHEN payment_method = 'card' THEN final_total_kurus ELSE 0 END), 0) AS card_total
+        id,
+        sale_date,
+        payment_method,
+        subtotal_kurus,
+        final_total_kurus,
+        price_adjustment_kurus
       FROM sales
       WHERE sale_date >= ? AND sale_date < ?
-    ''', [fromIso, toIso]);
+    ''', [sqlFrom, sqlTo]);
 
-    final a = aggRows.first;
+    final matchingIds = <String>{};
+    var subtotalKurus = 0;
+    var finalTotalKurus = 0;
+    var totalAdjustmentKurus = 0;
+    var adjustedSaleCount = 0;
+    var cashTotalKurus = 0;
+    var cardTotalKurus = 0;
 
-    final productRows = await _appDb.db.rawQuery('''
+    for (final s in saleRows) {
+      final dt = DateTime.parse(s['sale_date'] as String).toLocal();
+      if (dt.isBefore(fromLocal) || !dt.isBefore(toLocal)) continue;
+      matchingIds.add(s['id'] as String);
+      final sub = (s['subtotal_kurus'] as num).toInt();
+      final fin = (s['final_total_kurus'] as num).toInt();
+      final adj = (s['price_adjustment_kurus'] as num).toInt();
+      subtotalKurus += sub;
+      finalTotalKurus += fin;
+      totalAdjustmentKurus += adj;
+      if (adj != 0) adjustedSaleCount++;
+      if (s['payment_method'] == 'card') {
+        cardTotalKurus += fin;
+      } else {
+        cashTotalKurus += fin;
+      }
+    }
+
+    if (matchingIds.isEmpty) {
+      return const SalesReportSummary(
+        saleCount: 0,
+        subtotalKurus: 0,
+        finalTotalKurus: 0,
+        totalAdjustmentKurus: 0,
+        adjustedSaleCount: 0,
+        cashTotalKurus: 0,
+        cardTotalKurus: 0,
+        byProduct: [],
+      );
+    }
+
+    final itemRows = await _appDb.db.rawQuery('''
       SELECT
+        si.sale_id,
         si.barcode,
         p.name AS product_name,
         si.is_weighted,
-        COALESCE(SUM(si.quantity), 0) AS total_qty,
-        COALESCE(SUM(si.line_total_kurus), 0) AS total_rev
+        si.quantity,
+        si.line_total_kurus
       FROM sale_items si
       JOIN sales s ON s.id = si.sale_id
       JOIN products p ON p.barcode = si.barcode
       WHERE s.sale_date >= ? AND s.sale_date < ?
-      GROUP BY si.barcode, p.name, si.is_weighted
-      ORDER BY total_rev DESC, p.name COLLATE NOCASE
-    ''', [fromIso, toIso]);
+    ''', [sqlFrom, sqlTo]);
+
+    final byKey = <(String, String, bool), (int qty, int rev)>{};
+    for (final r in itemRows) {
+      if (!matchingIds.contains(r['sale_id'] as String)) continue;
+      final key = (
+        r['barcode'] as String,
+        r['product_name'] as String,
+        ((r['is_weighted'] as int?) ?? 0) == 1,
+      );
+      final prev = byKey[key] ?? (0, 0);
+      byKey[key] = (
+        prev.$1 + (r['quantity'] as num).toInt(),
+        prev.$2 + (r['line_total_kurus'] as num).toInt(),
+      );
+    }
+
+    final byProduct = [
+      for (final e in byKey.entries)
+        ProductSalesSummary(
+          barcode: e.key.$1,
+          productName: e.key.$2,
+          isWeighted: e.key.$3,
+          totalQuantity: e.value.$1,
+          totalRevenueKurus: e.value.$2,
+        ),
+    ]..sort((a, b) {
+        final revCmp = b.totalRevenueKurus.compareTo(a.totalRevenueKurus);
+        if (revCmp != 0) return revCmp;
+        return a.productName.toLowerCase().compareTo(b.productName.toLowerCase());
+      });
 
     return SalesReportSummary(
-      saleCount: (a['sale_count'] as num).toInt(),
-      subtotalKurus: (a['subtotal_kurus'] as num).toInt(),
-      finalTotalKurus: (a['final_total_kurus'] as num).toInt(),
-      totalAdjustmentKurus: (a['total_adjustment_kurus'] as num).toInt(),
-      adjustedSaleCount: (a['adjusted_count'] as num).toInt(),
-      cashTotalKurus: (a['cash_total'] as num).toInt(),
-      cardTotalKurus: (a['card_total'] as num).toInt(),
-      byProduct: [
-        for (final r in productRows)
-          ProductSalesSummary(
-            barcode: r['barcode'] as String,
-            productName: r['product_name'] as String,
-            isWeighted: ((r['is_weighted'] as int?) ?? 0) == 1,
-            totalQuantity: (r['total_qty'] as num).toInt(),
-            totalRevenueKurus: (r['total_rev'] as num).toInt(),
-          ),
-      ],
+      saleCount: matchingIds.length,
+      subtotalKurus: subtotalKurus,
+      finalTotalKurus: finalTotalKurus,
+      totalAdjustmentKurus: totalAdjustmentKurus,
+      adjustedSaleCount: adjustedSaleCount,
+      cashTotalKurus: cashTotalKurus,
+      cardTotalKurus: cardTotalKurus,
+      byProduct: byProduct,
     );
   }
 }

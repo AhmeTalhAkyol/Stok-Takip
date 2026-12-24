@@ -141,4 +141,117 @@ void main() {
     ));
     expect(await sync.tryAutoSync(), isNull);
   });
+
+  test('syncAll pack_size <= 0 değerini null gönderir ve UTC satış tarihlerini yerel saate çevirir',
+      () async {
+    await db.db.insert('products', {
+      'barcode': '0012345',
+      'name': 'Test Ürün',
+      'selling_price_kurus': 1000,
+      'current_stock': 5,
+      'pack_size': 0,
+      'vat_rate': 1,
+      'is_weighted': 0,
+      'is_active': 1,
+    });
+
+    List<dynamic>? sentProducts;
+    final utcSaleTime = DateTime.utc(2026, 12, 23, 22, 30);
+
+    final mockClient = MockClient((request) async {
+      if (request.method == 'POST') {
+        if (request.url.path.endsWith('/products')) {
+          sentProducts = jsonDecode(request.body) as List<dynamic>;
+        }
+        return http.Response('', 201);
+      }
+      if (request.method == 'GET' && request.url.path.endsWith('/products')) {
+        return http.Response(
+          jsonEncode([
+            {
+              'barcode': '0012345',
+              'name': 'Test Ürün',
+              'selling_price_kurus': 1000,
+              'current_stock': 5,
+              'pack_size': null,
+              'vat_rate': 1,
+              'is_weighted': false,
+              'is_active': true,
+            },
+          ]),
+          200,
+        );
+      }
+      if (request.method == 'GET' && request.url.path.endsWith('/sales')) {
+        return http.Response(
+          jsonEncode([
+            {
+              'id': '33333333-3333-4333-8333-333333333333',
+              'sale_date': '2026-12-23T22:30:00+00:00',
+              'payment_method': 'cash',
+              'subtotal_kurus': 1000,
+              'final_total_kurus': 1000,
+              'price_adjustment_kurus': 0,
+            },
+          ]),
+          200,
+        );
+      }
+      return http.Response(jsonEncode([]), 200);
+    });
+
+    final sync = SupabaseSyncService(db, client: mockClient);
+    await sync.syncAll(const SupabaseConfig(url: 'https://demo.supabase.co', anonKey: 'anon-123'));
+
+    expect((sentProducts!.single as Map)['pack_size'], isNull);
+
+    final savedSales = await db.db.query('sales');
+    expect(savedSales.length, 1);
+    final savedDate = DateTime.parse(savedSales.first['sale_date'] as String);
+    expect(savedDate.isUtc, false);
+    expect(savedDate.toUtc(), utcSaleTime);
+  });
+
+  test('pullOnly 1000 satırdan fazla ürünü Range sayfalama ile eksiksiz çeker', () async {
+    final rangesSeen = <String?>[];
+    final totalProducts = 1250;
+    final allRemote = List.generate(
+      totalProducts,
+      (i) => {
+        'barcode': i.toString().padLeft(7, '0'),
+        'name': 'Ürün $i',
+        'selling_price_kurus': 1000 + i,
+        'current_stock': 1,
+        'pack_size': null,
+        'vat_rate': 1,
+        'is_weighted': false,
+        'is_active': true,
+      },
+    );
+
+    final mockClient = MockClient((request) async {
+      if (request.method == 'GET' && request.url.path.endsWith('/products')) {
+        final range = request.headers['Range'];
+        rangesSeen.add(range);
+        final parts = range!.split('-').map(int.parse).toList();
+        final start = parts[0];
+        final end = parts[1];
+        if (start >= allRemote.length) {
+          return http.Response('', 416);
+        }
+        final sliceEnd = (end + 1 > allRemote.length) ? allRemote.length : end + 1;
+        return http.Response(jsonEncode(allRemote.sublist(start, sliceEnd)), 206);
+      }
+      return http.Response(jsonEncode([]), 200);
+    });
+
+    final sync = SupabaseSyncService(db, client: mockClient);
+    final res = await sync.pullOnly(
+      const SupabaseConfig(url: 'https://demo.supabase.co', anonKey: 'anon-123'),
+    );
+
+    expect(rangesSeen, ['0-999', '1000-1999']);
+    expect(res.pulledProducts, totalProducts);
+    expect((await products.getByBarcode('0001249'))!.name, 'Ürün 1249');
+  });
 }
