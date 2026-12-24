@@ -54,12 +54,25 @@ class Product {
       };
 }
 
+enum ReceiptType {
+  receipt('receipt', 'Fiş'),
+  invoice('invoice', 'Fatura');
+
+  const ReceiptType(this.dbValue, this.label);
+  final String dbValue;
+  final String label;
+
+  static ReceiptType fromDb(String? v) =>
+      v == 'invoice' ? ReceiptType.invoice : ReceiptType.receipt;
+}
+
 class Receipt {
   final String id; // UUID
   final String supplierName;
   final String? receiptNo;
   final DateTime receiptDate;
   final int totalAmountKurus;
+  final ReceiptType docType;
 
   const Receipt({
     required this.id,
@@ -67,7 +80,10 @@ class Receipt {
     this.receiptNo,
     required this.receiptDate,
     required this.totalAmountKurus,
+    this.docType = ReceiptType.receipt,
   });
+
+  bool get isInvoice => docType == ReceiptType.invoice;
 
   factory Receipt.fromMap(Map<String, Object?> m) => Receipt(
         id: m['id'] as String,
@@ -75,6 +91,7 @@ class Receipt {
         receiptNo: m['receipt_no'] as String?,
         receiptDate: DateTime.parse(m['receipt_date'] as String).toLocal(),
         totalAmountKurus: m['total_amount_kurus'] as int,
+        docType: ReceiptType.fromDb(m['doc_type'] as String?),
       );
 
   Map<String, Object?> toMap() => {
@@ -83,6 +100,7 @@ class Receipt {
         'receipt_no': receiptNo,
         'receipt_date': receiptDate.toIso8601String(),
         'total_amount_kurus': totalAmountKurus,
+        'doc_type': docType.dbValue,
       };
 }
 
@@ -146,21 +164,40 @@ class ProductSearchResult {
   const ProductSearchResult(this.product, this.lastPurchase);
 }
 
-/// Fiş geçmişi listesi için özet bilgi.
+/// Fiş / fatura geçmişi listesi için özet bilgi.
 class ReceiptSummary {
   final Receipt receipt;
   final int lineCount;
   final int totalQuantity;
   final int computedTotalKurus;
+  final int totalVatKurus;
 
   const ReceiptSummary({
     required this.receipt,
     required this.lineCount,
     required this.totalQuantity,
     required this.computedTotalKurus,
+    this.totalVatKurus = 0,
   });
 
   int get differenceKurus => receipt.totalAmountKurus - computedTotalKurus;
+}
+
+/// Faturalarda ödenen toplam KDV özeti (yalnızca `docType == invoice` belgeler).
+class InvoiceVatSummary {
+  final int invoiceCount;
+  final int totalGrossKurus;
+  final int totalVatKurus;
+  final Map<int, int> vatByRate;
+
+  const InvoiceVatSummary({
+    required this.invoiceCount,
+    required this.totalGrossKurus,
+    required this.totalVatKurus,
+    required this.vatByRate,
+  });
+
+  int get totalNetKurus => totalGrossKurus - totalVatKurus;
 }
 
 /// Fiş detayındaki tek bir alış satırı + ürün adı.

@@ -44,6 +44,7 @@ Future<LineEntryResult?> showLineEntrySheet(
   LastPurchase? lastPurchase,
   DraftLine? existingLine,
   int? initialWeightGrams,
+  bool includeVat = true,
 }) {
   return showModalBottomSheet<LineEntryResult>(
     context: context,
@@ -56,6 +57,7 @@ Future<LineEntryResult?> showLineEntrySheet(
       lastPurchase: lastPurchase,
       existingLine: existingLine,
       initialWeightGrams: initialWeightGrams,
+      includeVat: includeVat,
     ),
   );
 }
@@ -68,6 +70,7 @@ class LineEntrySheet extends StatefulWidget {
     this.lastPurchase,
     this.existingLine,
     this.initialWeightGrams,
+    this.includeVat = true,
   });
 
   final String barcode;
@@ -75,6 +78,9 @@ class LineEntrySheet extends StatefulWidget {
   final LastPurchase? lastPurchase;
   final DraftLine? existingLine;
   final int? initialWeightGrams;
+
+  /// `false` ise (Fiş - KDV'siz) KDV seçimi gizlenir ve KDV %0 uygulanır.
+  final bool includeVat;
 
   @override
   State<LineEntrySheet> createState() => _LineEntrySheetState();
@@ -101,7 +107,12 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
   @override
   void initState() {
     super.initState();
-    _vatRate = widget.existingLine?.vatRate ?? widget.product?.vatRate ?? 1;
+    _vatRate = widget.includeVat
+        ? (widget.existingLine?.vatRate ?? widget.product?.vatRate ?? 1)
+        : 0;
+    if (!widget.includeVat) {
+      _vatMode = VatInputMode.included;
+    }
     _isWeighted = widget.product?.isWeighted ?? (widget.initialWeightGrams != null);
     // Terazi barkodu okutulduysa etiketteki gramajı kg olarak otomatik doldur.
     if (widget.initialWeightGrams != null && widget.initialWeightGrams! > 0) {
@@ -366,40 +377,42 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
                     selected: {_priceMode},
                     onSelectionChanged: (s) => _switchPriceMode(s.first),
                   ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: SegmentedButton<VatInputMode>(
-                          segments: const [
-                            ButtonSegment(value: VatInputMode.included, label: Text('KDV dahil')),
-                            ButtonSegment(value: VatInputMode.excluded, label: Text('KDV hariç')),
-                          ],
-                          selected: {_vatMode},
-                          onSelectionChanged: (s) => setState(() => _vatMode = s.first),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    children: [
-                      for (final rate in Product.supportedVatRates)
-                        ChoiceChip(
-                          label: Text(
-                            switch (rate) {
-                              1 => '%1 (Gıda)',
-                              10 => '%10',
-                              20 => '%20 (Kozmetik)',
-                              _ => '%$rate',
-                            },
+                  if (widget.includeVat) ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: SegmentedButton<VatInputMode>(
+                            segments: const [
+                              ButtonSegment(value: VatInputMode.included, label: Text('KDV dahil')),
+                              ButtonSegment(value: VatInputMode.excluded, label: Text('KDV hariç')),
+                            ],
+                            selected: {_vatMode},
+                            onSelectionChanged: (s) => setState(() => _vatMode = s.first),
                           ),
-                          selected: _vatRate == rate,
-                          onSelected: (_) => setState(() => _vatRate = rate),
                         ),
-                    ],
-                  ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      children: [
+                        for (final rate in Product.supportedVatRates)
+                          ChoiceChip(
+                            label: Text(
+                              switch (rate) {
+                                1 => '%1 (Gıda)',
+                                10 => '%10',
+                                20 => '%20 (Kozmetik)',
+                                _ => '%$rate',
+                              },
+                            ),
+                            selected: _vatRate == rate,
+                            onSelected: (_) => setState(() => _vatRate = rate),
+                          ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 8),
                   TextFormField(
                     controller: _price,

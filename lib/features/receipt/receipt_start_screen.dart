@@ -5,16 +5,22 @@ import 'package:provider/provider.dart';
 import '../../core/money.dart';
 import '../../core/trusted_clock.dart';
 import '../../data/draft_store.dart';
+import '../../domain/models.dart';
 
 import 'receipt_draft.dart';
 import 'receipt_session_screen.dart';
 
-/// Mal kabul fişi başlangıç formu: tedarikçi, tarih, opsiyonel fiş no.
+/// Mal kabul fiş / fatura başlangıç formu: belge türü, tedarikçi, tarih, opsiyonel belge no.
 class ReceiptStartScreen extends StatefulWidget {
-  const ReceiptStartScreen({super.key, this.clockSyncTick = 0});
+  const ReceiptStartScreen({
+    super.key,
+    this.clockSyncTick = 0,
+    this.initialDocType = ReceiptType.receipt,
+  });
 
   /// İnternet saati güncellendiğinde kullanıcı tarihi elle değiştirmediyse varsayılan tarihi yeniler.
   final int clockSyncTick;
+  final ReceiptType initialDocType;
 
   @override
   State<ReceiptStartScreen> createState() => _ReceiptStartScreenState();
@@ -26,6 +32,7 @@ class _ReceiptStartScreenState extends State<ReceiptStartScreen> {
   final _receiptNo = TextEditingController();
   DateTime _date = DateUtils.dateOnly(TrustedClock.now());
   bool _dateManuallyPicked = false;
+  late ReceiptType _docType = widget.initialDocType;
   ReceiptDraft? _pending; // yarım kalan taslak
 
   @override
@@ -117,13 +124,15 @@ class _ReceiptStartScreenState extends State<ReceiptStartScreen> {
       supplierName: _supplier.text.trim(),
       receiptDate: _date,
       receiptNo: no.isEmpty ? null : no,
+      docType: _docType,
     ));
   }
 
   @override
   Widget build(BuildContext context) {
+    final isInvoice = _docType == ReceiptType.invoice;
     return Scaffold(
-      appBar: AppBar(title: const Text('Mal Kabul Fişi')),
+      appBar: AppBar(title: Text(isInvoice ? 'Mal Kabul Faturası' : 'Mal Kabul Fişi')),
       body: Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
@@ -141,8 +150,11 @@ class _ReceiptStartScreenState extends State<ReceiptStartScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('Yarım kalan fiş', style: Theme.of(context).textTheme.titleMedium),
-                          Text('${_pending!.supplierName} • '
+                          Text(
+                            _pending!.isInvoice ? 'Yarım kalan fatura' : 'Yarım kalan fiş',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          Text('${_pending!.docType.label} • ${_pending!.supplierName} • '
                               '${DateFormat('dd.MM.yyyy').format(_pending!.receiptDate)} • '
                               '${_pending!.lines.length} kalem • '
                               '${Money.format(_pending!.totalKurus, withSymbol: true)}'),
@@ -164,6 +176,23 @@ class _ReceiptStartScreenState extends State<ReceiptStartScreen> {
                   ),
                   const SizedBox(height: 16),
                 ],
+                SegmentedButton<ReceiptType>(
+                  segments: const [
+                    ButtonSegment(
+                      value: ReceiptType.receipt,
+                      label: Text('Fiş (KDV\'siz)'),
+                      icon: Icon(Icons.receipt_outlined),
+                    ),
+                    ButtonSegment(
+                      value: ReceiptType.invoice,
+                      label: Text('Fatura (KDV\'li)'),
+                      icon: Icon(Icons.description_outlined),
+                    ),
+                  ],
+                  selected: {_docType},
+                  onSelectionChanged: (s) => setState(() => _docType = s.first),
+                ),
+                const SizedBox(height: 14),
                 TextFormField(
                   controller: _supplier,
                   textCapitalization: TextCapitalization.words,
@@ -180,10 +209,10 @@ class _ReceiptStartScreenState extends State<ReceiptStartScreen> {
                 InkWell(
                   onTap: _pickDate,
                   child: InputDecorator(
-                    decoration: const InputDecoration(
-                      labelText: 'Fiş tarihi',
-                      prefixIcon: Icon(Icons.event),
-                      border: OutlineInputBorder(),
+                    decoration: InputDecoration(
+                      labelText: isInvoice ? 'Fatura tarihi' : 'Fiş tarihi',
+                      prefixIcon: const Icon(Icons.event),
+                      border: const OutlineInputBorder(),
                     ),
                     child: Text(DateFormat('dd.MM.yyyy').format(_date)),
                   ),
@@ -193,19 +222,19 @@ class _ReceiptStartScreenState extends State<ReceiptStartScreen> {
                   controller: _receiptNo,
                   textInputAction: TextInputAction.done,
                   onFieldSubmitted: (_) => _start(),
-                  decoration: const InputDecoration(
-                    labelText: 'Fiş / irsaliye no (opsiyonel)',
-                    prefixIcon: Icon(Icons.receipt_long_outlined),
-                    border: OutlineInputBorder(),
+                  decoration: InputDecoration(
+                    labelText: isInvoice ? 'Fatura no (opsiyonel)' : 'Fiş / irsaliye no (opsiyonel)',
+                    prefixIcon: const Icon(Icons.receipt_long_outlined),
+                    border: const OutlineInputBorder(),
                   ),
                 ),
                 const SizedBox(height: 24),
                 FilledButton.icon(
                   onPressed: _start,
                   icon: const Icon(Icons.qr_code_scanner),
-                  label: const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 12),
-                    child: Text('Fişi Başlat'),
+                  label: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Text(isInvoice ? 'Faturayı Başlat' : 'Fişi Başlat'),
                   ),
                 ),
               ],

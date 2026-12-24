@@ -60,7 +60,7 @@ class _HomeScreenState extends State<HomeScreen> {
     NavigationDestination(icon: Icon(Icons.search), label: 'Ürün Arama'),
     NavigationDestination(icon: Icon(Icons.point_of_sale), label: 'Satış'),
     NavigationDestination(icon: Icon(Icons.inventory_2_outlined), label: 'Mal Kabul'),
-    NavigationDestination(icon: Icon(Icons.history), label: 'Fiş Geçmişi'),
+    NavigationDestination(icon: Icon(Icons.receipt_long), label: 'Fiş / Fatura'),
   ];
 
   void _selectTab(int i) {

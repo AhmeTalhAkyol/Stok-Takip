@@ -49,20 +49,24 @@ class DraftLine {
       );
 }
 
-/// Mal kabul fişi taslak oturumu. Onaylanana kadar yalnızca bellekte tutulur.
+/// Mal kabul fişi / faturası taslak oturumu. Onaylanana kadar yalnızca bellekte tutulur.
 class ReceiptDraft extends ChangeNotifier {
   ReceiptDraft({
     required this.supplierName,
     required this.receiptDate,
     this.receiptNo,
+    this.docType = ReceiptType.receipt,
     String? id,
   }) : id = id ?? const Uuid().v4();
+
+  bool get isInvoice => docType == ReceiptType.invoice;
 
   Map<String, Object?> toJson() => {
         'id': id,
         'supplierName': supplierName,
         'receiptDate': receiptDate.toIso8601String(),
         'receiptNo': receiptNo,
+        'docType': docType.dbValue,
         'lines': _lines.map((l) => l.toJson()).toList(),
       };
 
@@ -72,6 +76,7 @@ class ReceiptDraft extends ChangeNotifier {
       supplierName: j['supplierName'] as String,
       receiptDate: DateTime.parse(j['receiptDate'] as String),
       receiptNo: j['receiptNo'] as String?,
+      docType: ReceiptType.fromDb(j['docType'] as String?),
     );
     for (final l in (j['lines'] as List)) {
       d._lines.add(DraftLine.fromJson(Map<String, dynamic>.from(l as Map)));
@@ -79,7 +84,7 @@ class ReceiptDraft extends ChangeNotifier {
     return d;
   }
 
-  /// Onay için veritabanı modellerine dönüştürür. [totalAmountKurus] fişin dip toplamıdır.
+  /// Onay için veritabanı modellerine dönüştürür. [totalAmountKurus] belgenin dip toplamıdır.
   (Receipt, List<StockEntry>) toRecords({required int totalAmountKurus}) {
     const uuid = Uuid();
     final receipt = Receipt(
@@ -88,6 +93,7 @@ class ReceiptDraft extends ChangeNotifier {
       receiptNo: receiptNo,
       receiptDate: receiptDate,
       totalAmountKurus: totalAmountKurus,
+      docType: docType,
     );
     final entries = [
       for (final l in _lines)
@@ -97,7 +103,7 @@ class ReceiptDraft extends ChangeNotifier {
           barcode: l.barcode,
           quantity: l.quantity,
           unitPurchasePriceKurus: l.unitPriceKurus,
-          vatRate: l.vatRate,
+          vatRate: isInvoice ? l.vatRate : 0,
         ),
     ];
     return (receipt, entries);
@@ -107,17 +113,19 @@ class ReceiptDraft extends ChangeNotifier {
   final String supplierName;
   final DateTime receiptDate;
   final String? receiptNo;
+  final ReceiptType docType;
 
   final List<DraftLine> _lines = [];
   List<DraftLine> get lines => List.unmodifiable(_lines);
 
   bool get isEmpty => _lines.isEmpty;
   int get totalKurus => _lines.fold(0, (sum, l) => sum + l.lineTotalKurus);
-  int get totalVatKurus => _lines.fold(0, (sum, l) => sum + l.vatKurus);
+  int get totalVatKurus => isInvoice ? _lines.fold(0, (sum, l) => sum + l.vatKurus) : 0;
   int get netTotalKurus => totalKurus - totalVatKurus;
   int get totalQuantity => _lines.fold(0, (sum, l) => sum + l.quantity);
 
   Map<int, int> get vatBreakdown {
+    if (!isInvoice) return const {};
     final map = <int, int>{};
     for (final l in _lines) {
       if (l.vatKurus > 0) {

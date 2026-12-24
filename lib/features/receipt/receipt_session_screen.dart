@@ -128,6 +128,7 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
       lastPurchase: last,
       existingLine: draft.lineFor(lookupBarcode),
       initialWeightGrams: scale?.weightGrams,
+      includeVat: draft.isInvoice,
     );
     if (result == null) return;
     if (result.newProduct != null) {
@@ -138,15 +139,17 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
         return;
       }
     } else if (product != null &&
-        (product.vatRate != result.vatRate || product.isWeighted != result.isWeighted)) {
-      // Mal kabulde KDV oranı veya kiloluk bilgisi değiştiyse ürün kartında da hatırla.
+        ((draft.isInvoice && product.vatRate != result.vatRate) ||
+            product.isWeighted != result.isWeighted)) {
+      // Faturada KDV oranı veya kiloluk bilgisi değiştiyse ürün kartında da hatırla.
       await repo.update(Product(
         barcode: product.barcode,
         name: product.name,
         sellingPriceKurus: product.sellingPriceKurus,
+        purchasePriceKurus: product.purchasePriceKurus,
         currentStock: product.currentStock,
         packSize: product.packSize,
-        vatRate: result.vatRate,
+        vatRate: draft.isInvoice ? result.vatRate : product.vatRate,
         isWeighted: result.isWeighted,
         isActive: product.isActive,
       ));
@@ -241,7 +244,7 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: Text(draft.supplierName),
+          title: Text('${draft.docType.label}: ${draft.supplierName}'),
           bottom: PreferredSize(
             preferredSize: const Size.fromHeight(20),
             child: Padding(
@@ -339,7 +342,7 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
                               '${l.barcode}  •  '
                               '${ScaleBarcode.formatQuantity(l.quantity, isWeighted: l.isWeighted)} × '
                               '${Money.format(l.unitPriceKurus)}${l.isWeighted ? ' ₺/kg' : ''}'
-                              '${l.vatRate > 0 ? '  •  KDV %${l.vatRate} (${Money.format(l.vatKurus, withSymbol: true)})' : ''}',
+                              '${draft.isInvoice && l.vatRate > 0 ? '  •  KDV %${l.vatRate} (${Money.format(l.vatKurus, withSymbol: true)})' : ''}',
                             ),
                             trailing: Text(Money.format(l.lineTotalKurus, withSymbol: true),
                                 style: theme.textTheme.titleSmall),
@@ -361,8 +364,10 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              '${lines.length} kalem • KDV hariç: ${Money.format(draft.netTotalKurus, withSymbol: true)} • '
-                              'KDV: ${Money.format(draft.totalVatKurus, withSymbol: true)}',
+                              draft.isInvoice
+                                  ? '${lines.length} kalem • KDV hariç: ${Money.format(draft.netTotalKurus, withSymbol: true)} • '
+                                      'KDV: ${Money.format(draft.totalVatKurus, withSymbol: true)}'
+                                  : '${lines.length} kalem • Fiş (KDV\'siz)',
                               style: theme.textTheme.labelMedium,
                             ),
                             Text('Toplam: ${Money.format(draft.totalKurus, withSymbol: true)}',
@@ -373,7 +378,7 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
                       FilledButton.icon(
                         onPressed: lines.isEmpty || _busy ? null : _confirmReceipt,
                         icon: const Icon(Icons.check),
-                        label: const Text('Fişi Onayla'),
+                        label: Text(draft.isInvoice ? 'Faturayı Onayla' : 'Fişi Onayla'),
                       ),
                     ],
                   ),

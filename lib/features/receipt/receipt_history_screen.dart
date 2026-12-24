@@ -7,8 +7,10 @@ import 'package:provider/provider.dart';
 import '../../core/money.dart';
 import '../../core/scale_barcode.dart';
 import '../../data/receipt_repository.dart';
-import '../../data/supabase_sync_service.dart';
 import '../../domain/models.dart';
+import 'receipt_start_screen.dart';
+
+enum _DocFilter { all, receipt, invoice }
 
 class ReceiptHistoryScreen extends StatefulWidget {
   const ReceiptHistoryScreen({super.key, this.refreshTick = 0});
@@ -23,7 +25,9 @@ class ReceiptHistoryScreen extends StatefulWidget {
 class _ReceiptHistoryScreenState extends State<ReceiptHistoryScreen> {
   final _search = TextEditingController();
   Timer? _debounce;
+  _DocFilter _filter = _DocFilter.all;
   List<ReceiptSummary> _items = [];
+  InvoiceVatSummary? _invoiceVat;
   bool _loading = true;
 
   @override
@@ -55,18 +59,82 @@ class _ReceiptHistoryScreenState extends State<ReceiptHistoryScreen> {
   Future<void> _load() async {
     final repo = context.read<ReceiptRepository>();
     setState(() => _loading = true);
-    final items = await repo.listReceipts(query: _search.text);
+    final docType = switch (_filter) {
+      _DocFilter.all => null,
+      _DocFilter.receipt => ReceiptType.receipt,
+      _DocFilter.invoice => ReceiptType.invoice,
+    };
+    final items = await repo.listReceipts(query: _search.text, docType: docType);
+    final vatSummary = await repo.getInvoiceVatSummary();
     if (!mounted) return;
     setState(() {
       _items = items;
+      _invoiceVat = vatSummary;
       _loading = false;
     });
   }
 
+  Future<void> _addDocument() async {
+    final chosen = await showModalBottomSheet<ReceiptType>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Fiş / Fatura Ekle', style: Theme.of(ctx).textTheme.titleLarge),
+              const SizedBox(height: 6),
+              const Text('Hangi belge türünü eklemek istiyorsunuz?'),
+              const SizedBox(height: 12),
+              Card(
+                clipBehavior: Clip.antiAlias,
+                child: ListTile(
+                  leading: const Icon(Icons.receipt_outlined),
+                  title: const Text('Fiş Ekle (KDV\'siz)'),
+                  subtitle: const Text('KDV hesaplanmadan doğrudan tutar ve stok girişi'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.pop(ctx, ReceiptType.receipt),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Card(
+                clipBehavior: Clip.antiAlias,
+                child: ListTile(
+                  leading: const Icon(Icons.description_outlined),
+                  title: const Text('Fatura Ekle (KDV\'li)'),
+                  subtitle: const Text('KDV oranlarına (%0/%1/%10/%20) göre toplam KDV takibi'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.pop(ctx, ReceiptType.invoice),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (chosen == null || !mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ReceiptStartScreen(initialDocType: chosen),
+      ),
+    );
+    if (mounted) await _load();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final inv = _invoiceVat;
     return Scaffold(
-      appBar: AppBar(title: const Text('Fiş Geçmişi')),
+      appBar: AppBar(title: const Text('Fiş / Fatura')),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _addDocument,
+        icon: const Icon(Icons.add),
+        label: const Text('Fiş / Fatura Ekle'),
+      ),
       body: Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
@@ -74,14 +142,14 @@ class _ReceiptHistoryScreenState extends State<ReceiptHistoryScreen> {
           child: Column(
             children: [
               Padding(
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
                 child: TextField(
                   controller: _search,
                   textInputAction: TextInputAction.search,
                   onChanged: _onSearchChanged,
                   onSubmitted: (_) => _load(),
                   decoration: InputDecoration(
-                    hintText: 'Tedarikçi veya fiş no ara',
+                    hintText: 'Tedarikçi veya fiş/fatura no ara',
                     prefixIcon: const Icon(Icons.search),
                     border: const OutlineInputBorder(),
                     suffixIcon: _search.text.isEmpty
@@ -96,6 +164,26 @@ class _ReceiptHistoryScreenState extends State<ReceiptHistoryScreen> {
                   ),
                 ),
               ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                child: SegmentedButton<_DocFilter>(
+                  segments: const [
+                    ButtonSegment(value: _DocFilter.all, label: Text('Tümü')),
+                    ButtonSegment(value: _DocFilter.receipt, label: Text('Fişler')),
+                    ButtonSegment(value: _DocFilter.invoice, label: Text('Faturalar')),
+                  ],
+                  selected: {_filter},
+                  onSelectionChanged: (s) {
+                    setState(() => _filter = s.first);
+                    _load();
+                  },
+                ),
+              ),
+              if (inv != null && inv.invoiceCount > 0 && _filter != _DocFilter.receipt)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+                  child: _InvoiceVatCard(summary: inv),
+                ),
               if (_loading) const LinearProgressIndicator(),
               Expanded(child: _buildBody()),
             ],
@@ -105,41 +193,24 @@ class _ReceiptHistoryScreenState extends State<ReceiptHistoryScreen> {
     );
   }
 
-  Future<void> _refreshWithSync() async {
-    SupabaseSyncService? sync;
-    try {
-      sync = context.read<SupabaseSyncService>();
-    } catch (_) {}
-    if (sync != null) {
-      await sync.trySyncOnRefresh();
-    }
-    if (mounted) await _load();
-  }
-
   Widget _buildBody() {
     if (!_loading && _items.isEmpty) {
       final hasQuery = _search.text.trim().isNotEmpty;
-      final emptyMsg = hasQuery
-          ? '"${_search.text.trim()}" için fiş bulunamadı.'
-          : 'Henüz kaydedilmiş mal kabul fişi yok.';
-      return RefreshIndicator(
-        onRefresh: _refreshWithSync,
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          children: [
-            SizedBox(
-              height: 300,
-              child: Center(child: Text(emptyMsg, textAlign: TextAlign.center)),
-            ),
-          ],
+      final emptyMsg = switch (_filter) {
+        _DocFilter.receipt => 'Henüz kaydedilmiş fiş yok.',
+        _DocFilter.invoice => 'Henüz kaydedilmiş fatura yok.',
+        _DocFilter.all => 'Henüz kaydedilmiş fiş veya fatura yok.',
+      };
+      return Center(
+        child: Text(
+          hasQuery ? '"${_search.text.trim()}" için kayıt bulunamadı.' : emptyMsg,
         ),
       );
     }
     return RefreshIndicator(
-      onRefresh: _refreshWithSync,
+      onRefresh: _load,
       child: ListView.separated(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 88),
         itemCount: _items.length,
         separatorBuilder: (_, _) => const SizedBox(height: 8),
         itemBuilder: (_, i) {
@@ -153,6 +224,49 @@ class _ReceiptHistoryScreenState extends State<ReceiptHistoryScreen> {
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+class _InvoiceVatCard extends StatelessWidget {
+  const _InvoiceVatCard({required this.summary});
+  final InvoiceVatSummary summary;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final rates = summary.vatByRate.entries.toList()..sort((a, b) => a.key.compareTo(b.key));
+    return Card(
+      color: theme.colorScheme.secondaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Faturalar Toplam KDV (${summary.invoiceCount} fatura)',
+                    style: theme.textTheme.labelLarge,
+                  ),
+                ),
+                Text(
+                  Money.format(summary.totalVatKurus, withSymbol: true),
+                  style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'KDV hariç: ${Money.format(summary.totalNetKurus, withSymbol: true)}  •  '
+              'KDV dahil: ${Money.format(summary.totalGrossKurus, withSymbol: true)}'
+              '${rates.isEmpty ? '' : '  •  ${rates.map((e) => '%${e.key}: ${Money.format(e.value, withSymbol: true)}').join(', ')}'}',
+              style: theme.textTheme.bodySmall,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -180,7 +294,36 @@ class _ReceiptCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(r.supplierName, style: theme.textTheme.titleMedium),
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: r.isInvoice
+                                ? theme.colorScheme.primaryContainer
+                                : theme.colorScheme.surfaceContainerHighest,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            r.docType.label,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: r.isInvoice
+                                  ? theme.colorScheme.onPrimaryContainer
+                                  : theme.colorScheme.onSurfaceVariant,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            r.supplierName,
+                            style: theme.textTheme.titleMedium,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
                     const SizedBox(height: 2),
                     Text(
                       '${DateFormat('dd.MM.yyyy').format(r.receiptDate)}'
@@ -189,7 +332,8 @@ class _ReceiptCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '${summary.lineCount} kalem  •  ${summary.totalQuantity} adet',
+                      '${summary.lineCount} kalem  •  ${summary.totalQuantity} adet'
+                      '${r.isInvoice ? '  •  KDV: ${Money.format(summary.totalVatKurus, withSymbol: true)}' : ''}',
                       style: theme.textTheme.labelMedium,
                     ),
                   ],
@@ -244,7 +388,7 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
     final diff = summary.differenceKurus;
 
     return Scaffold(
-      appBar: AppBar(title: Text(r.supplierName)),
+      appBar: AppBar(title: Text('${r.docType.label}: ${r.supplierName}')),
       body: Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
@@ -262,12 +406,13 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Tarih: ${DateFormat('dd.MM.yyyy').format(r.receiptDate)}'
-                              '${r.receiptNo == null ? '' : '  •  Fiş No: ${r.receiptNo}'}',
+                              'Belge: ${r.docType.label}  •  Tarih: ${DateFormat('dd.MM.yyyy').format(r.receiptDate)}'
+                              '${r.receiptNo == null ? '' : '  •  No: ${r.receiptNo}'}',
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              '${summary.lineCount} kalem  •  ${summary.totalQuantity} adet',
+                              '${summary.lineCount} kalem  •  ${summary.totalQuantity} adet'
+                              '${r.isInvoice ? '' : '  •  KDV\'siz'}',
                               style: theme.textTheme.bodySmall,
                             ),
                           ],
@@ -290,16 +435,18 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
                     }
                     final entries = snapshot.data ?? const [];
                     if (entries.isEmpty) {
-                      return const Center(child: Text('Bu fişte satır bulunamadı.'));
+                      return const Center(child: Text('Bu belgede satır bulunamadı.'));
                     }
                     var totalVatKurus = 0;
                     final vatByRate = <int, int>{};
-                    for (final item in entries) {
-                      final vat = item.entry.vatFor(isWeighted: item.isWeighted);
-                      totalVatKurus += vat;
-                      if (vat > 0) {
-                        vatByRate[item.entry.vatRate] =
-                            (vatByRate[item.entry.vatRate] ?? 0) + vat;
+                    if (r.isInvoice) {
+                      for (final item in entries) {
+                        final vat = item.entry.vatFor(isWeighted: item.isWeighted);
+                        totalVatKurus += vat;
+                        if (vat > 0) {
+                          vatByRate[item.entry.vatRate] =
+                              (vatByRate[item.entry.vatRate] ?? 0) + vat;
+                        }
                       }
                     }
                     final netTotalKurus = summary.computedTotalKurus - totalVatKurus;
@@ -315,7 +462,7 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
                             itemBuilder: (_, i) {
                               final item = entries[i];
                               final e = item.entry;
-                              final vat = e.vatFor(isWeighted: item.isWeighted);
+                              final vat = r.isInvoice ? e.vatFor(isWeighted: item.isWeighted) : 0;
                               return ListTile(
                                 title: Text(item.productName),
                                 subtitle: Text(
@@ -323,7 +470,7 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
                                   '${ScaleBarcode.formatQuantity(e.quantity, isWeighted: item.isWeighted)} × '
                                   '${Money.format(e.unitPurchasePriceKurus, withSymbol: true)}'
                                   '${item.isWeighted ? '/kg' : ''}'
-                                  '${e.vatRate > 0 ? '  •  KDV %${e.vatRate} (${Money.format(vat, withSymbol: true)})' : ''}',
+                                  '${r.isInvoice && e.vatRate > 0 ? '  •  KDV %${e.vatRate} (${Money.format(vat, withSymbol: true)})' : ''}',
                                 ),
                                 trailing: Text(
                                   Money.format(
@@ -345,29 +492,31 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
+                                  if (r.isInvoice) ...[
+                                    _totalRow(
+                                      theme,
+                                      'KDV hariç toplam',
+                                      Money.format(netTotalKurus, withSymbol: true),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    _totalRow(
+                                      theme,
+                                      vatRatesSorted.isEmpty
+                                          ? 'Ödenen KDV'
+                                          : 'Ödenen KDV (${vatRatesSorted.map((e) => '%${e.key}: ${Money.format(e.value, withSymbol: true)}').join(', ')})',
+                                      Money.format(totalVatKurus, withSymbol: true),
+                                    ),
+                                    const SizedBox(height: 4),
+                                  ],
                                   _totalRow(
                                     theme,
-                                    'KDV hariç toplam',
-                                    Money.format(netTotalKurus, withSymbol: true),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  _totalRow(
-                                    theme,
-                                    vatRatesSorted.isEmpty
-                                        ? 'Ödenen KDV'
-                                        : 'Ödenen KDV (${vatRatesSorted.map((e) => '%${e.key}: ${Money.format(e.value, withSymbol: true)}').join(', ')})',
-                                    Money.format(totalVatKurus, withSymbol: true),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  _totalRow(
-                                    theme,
-                                    'Satırlar toplamı (KDV dahil)',
+                                    r.isInvoice ? 'Satırlar toplamı (KDV dahil)' : 'Satırlar toplamı',
                                     Money.format(summary.computedTotalKurus, withSymbol: true),
                                   ),
                                   const SizedBox(height: 4),
                                   _totalRow(
                                     theme,
-                                    'Fiş dip toplamı',
+                                    r.isInvoice ? 'Fatura dip toplamı' : 'Fiş dip toplamı',
                                     Money.format(r.totalAmountKurus, withSymbol: true),
                                     bold: true,
                                   ),

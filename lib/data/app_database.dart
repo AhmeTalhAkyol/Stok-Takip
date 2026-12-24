@@ -5,7 +5,7 @@ class AppDatabase {
   AppDatabase._(this.db);
   final Database db;
 
-  static const _version = 6;
+  static const _version = 7;
 
   /// [path] verilmezse uygulamanın veritabanı klasörü kullanılır.
   /// Testlerde [inMemoryDatabasePath] verilebilir.
@@ -43,6 +43,11 @@ class AppDatabase {
             'ALTER TABLE sale_items ADD COLUMN vat_kurus INTEGER NOT NULL DEFAULT 0',
           );
         }
+        if (oldV < 7) {
+          await db.execute(
+            "ALTER TABLE receipts ADD COLUMN doc_type TEXT NOT NULL DEFAULT 'receipt'",
+          );
+        }
       },
     );
     return AppDatabase._(db);
@@ -69,7 +74,8 @@ class AppDatabase {
         supplier_name TEXT NOT NULL,
         receipt_no TEXT,
         receipt_date TEXT NOT NULL,
-        total_amount_kurus INTEGER NOT NULL
+        total_amount_kurus INTEGER NOT NULL,
+        doc_type TEXT NOT NULL DEFAULT 'receipt'
       )''');
 
     await db.execute('''

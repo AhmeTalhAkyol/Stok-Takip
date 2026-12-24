@@ -1,3 +1,5 @@
+import '../core/money.dart';
+import '../core/scale_barcode.dart';
 import '../core/text_fold.dart';
 import '../domain/models.dart';
 import 'app_database.dart';
@@ -27,9 +29,14 @@ class ReceiptRepository {
     });
   }
 
-  /// Kaydedilen fişleri en yeniden eskiye listeler.
-  /// [query] verilirse tedarikçi adı veya fiş no üzerinde Türkçe duyarsız arama yapar.
-  Future<List<ReceiptSummary>> listReceipts({String? query, int limit = 100}) async {
+  /// Kaydedilen fiş/faturaları en yeniden eskiye listeler.
+  /// [query] verilirse tedarikçi adı veya fiş/fatura no üzerinde Türkçe duyarsız arama yapar.
+  /// [docType] verilirse yalnızca Fiş veya yalnızca Fatura belgelerini döndürür.
+  Future<List<ReceiptSummary>> listReceipts({
+    String? query,
+    ReceiptType? docType,
+    int limit = 100,
+  }) async {
     final rows = await _appDb.db.rawQuery('''
       SELECT
         r.id,
@@ -37,6 +44,7 @@ class ReceiptRepository {
         r.receipt_no,
         r.receipt_date,
         r.total_amount_kurus,
+        r.doc_type,
         COUNT(e.id) AS line_count,
         COALESCE(SUM(e.quantity), 0) AS total_quantity,
         COALESCE(SUM(
@@ -52,11 +60,37 @@ class ReceiptRepository {
       ORDER BY r.receipt_date DESC, r.rowid DESC
     ''');
 
+    // Fatura belgelerinin KDV tutarlarını satırlardan hesapla (fişlerde KDV 0'dır).
+    final invoiceVatRows = await _appDb.db.rawQuery('''
+      SELECT
+        e.receipt_id,
+        e.quantity,
+        e.unit_purchase_price_kurus,
+        e.vat_rate,
+        COALESCE(p.is_weighted, 0) AS is_weighted
+      FROM stock_entries e
+      JOIN receipts r ON r.id = e.receipt_id
+      LEFT JOIN products p ON p.barcode = e.barcode
+      WHERE r.doc_type = 'invoice'
+    ''');
+    final vatByReceiptId = <String, int>{};
+    for (final m in invoiceVatRows) {
+      final rid = m['receipt_id'] as String;
+      final qty = (m['quantity'] as num).toInt();
+      final unit = (m['unit_purchase_price_kurus'] as num).toInt();
+      final vatRate = (m['vat_rate'] as num?)?.toInt() ?? 1;
+      final isWeighted = ((m['is_weighted'] as int?) ?? 0) == 1;
+      final gross = isWeighted ? ScaleBarcode.lineTotalKurus(qty, unit) : qty * unit;
+      final vat = Money.vatFromGross(gross, vatRate);
+      vatByReceiptId[rid] = (vatByReceiptId[rid] ?? 0) + vat;
+    }
+
     final q = query?.trim() ?? '';
     final folded = foldForSearch(q);
     final results = <ReceiptSummary>[];
     for (final m in rows) {
       final receipt = Receipt.fromMap(m);
+      if (docType != null && receipt.docType != docType) continue;
       if (folded.isNotEmpty) {
         final matchSupplier = foldForSearch(receipt.supplierName).contains(folded);
         final matchNo = receipt.receiptNo != null && foldForSearch(receipt.receiptNo!).contains(folded);
@@ -67,10 +101,52 @@ class ReceiptRepository {
         lineCount: m['line_count'] as int,
         totalQuantity: m['total_quantity'] as int,
         computedTotalKurus: m['computed_total_kurus'] as int,
+        totalVatKurus: receipt.isInvoice ? (vatByReceiptId[receipt.id] ?? 0) : 0,
       ));
       if (results.length >= limit) break;
     }
     return results;
+  }
+
+  /// Tüm faturalarda (`doc_type = 'invoice'`) ödenen toplam KDV ve oran kırılımını döndürür.
+  Future<InvoiceVatSummary> getInvoiceVatSummary() async {
+    final countRow = await _appDb.db.rawQuery(
+      "SELECT COUNT(*) AS c, COALESCE(SUM(total_amount_kurus), 0) AS total FROM receipts WHERE doc_type = 'invoice'",
+    );
+    final invoiceCount = (countRow.first['c'] as num).toInt();
+    final rows = await _appDb.db.rawQuery('''
+      SELECT
+        e.quantity,
+        e.unit_purchase_price_kurus,
+        e.vat_rate,
+        COALESCE(p.is_weighted, 0) AS is_weighted
+      FROM stock_entries e
+      JOIN receipts r ON r.id = e.receipt_id
+      LEFT JOIN products p ON p.barcode = e.barcode
+      WHERE r.doc_type = 'invoice'
+    ''');
+    var totalGross = 0;
+    var totalVat = 0;
+    final vatByRate = <int, int>{};
+    for (final m in rows) {
+      final qty = (m['quantity'] as num).toInt();
+      final unit = (m['unit_purchase_price_kurus'] as num).toInt();
+      final vatRate = (m['vat_rate'] as num?)?.toInt() ?? 1;
+      final isWeighted = ((m['is_weighted'] as int?) ?? 0) == 1;
+      final gross = isWeighted ? ScaleBarcode.lineTotalKurus(qty, unit) : qty * unit;
+      final vat = Money.vatFromGross(gross, vatRate);
+      totalGross += gross;
+      totalVat += vat;
+      if (vat > 0) {
+        vatByRate[vatRate] = (vatByRate[vatRate] ?? 0) + vat;
+      }
+    }
+    return InvoiceVatSummary(
+      invoiceCount: invoiceCount,
+      totalGrossKurus: totalGross,
+      totalVatKurus: totalVat,
+      vatByRate: vatByRate,
+    );
   }
 
   /// Bir fişe ait tüm satırları ürün adlarıyla birlikte getirir.

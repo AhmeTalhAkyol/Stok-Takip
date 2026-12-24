@@ -69,21 +69,28 @@ class _ReceiptConfirmSheetState extends State<ReceiptConfirmSheet> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text('Fiş Onayı', style: theme.textTheme.titleLarge),
+                Text(draft.isInvoice ? 'Fatura Onayı' : 'Fiş Onayı', style: theme.textTheme.titleLarge),
                 const SizedBox(height: 4),
-                Text('${draft.supplierName}  •  ${DateFormat('dd.MM.yyyy').format(draft.receiptDate)}'
+                Text('${draft.docType.label}  •  ${draft.supplierName}  •  ${DateFormat('dd.MM.yyyy').format(draft.receiptDate)}'
                     '${draft.receiptNo == null ? '' : '  •  No: ${draft.receiptNo}'}'),
                 const SizedBox(height: 12),
                 _row(theme, 'Kalem / adet', '${draft.lines.length} / ${draft.totalQuantity}'),
-                _row(theme, 'KDV hariç ara toplam', Money.format(draft.netTotalKurus, withSymbol: true)),
+                if (draft.isInvoice) ...[
+                  _row(theme, 'KDV hariç ara toplam', Money.format(draft.netTotalKurus, withSymbol: true)),
+                  _row(
+                    theme,
+                    draft.vatBreakdown.isEmpty
+                        ? 'Toplam KDV'
+                        : 'Toplam KDV (${draft.vatBreakdown.entries.map((e) => '%${e.key}: ${Money.format(e.value, withSymbol: true)}').join(', ')})',
+                    Money.format(draft.totalVatKurus, withSymbol: true),
+                  ),
+                ],
                 _row(
                   theme,
-                  draft.vatBreakdown.isEmpty
-                      ? 'Toplam KDV'
-                      : 'Toplam KDV (${draft.vatBreakdown.entries.map((e) => '%${e.key}: ${Money.format(e.value, withSymbol: true)}').join(', ')})',
-                  Money.format(draft.totalVatKurus, withSymbol: true),
+                  draft.isInvoice ? 'Hesaplanan toplam (KDV dahil)' : 'Hesaplanan toplam',
+                  Money.format(_computed, withSymbol: true),
+                  bold: true,
                 ),
-                _row(theme, 'Hesaplanan toplam (KDV dahil)', Money.format(_computed, withSymbol: true), bold: true),
                 const SizedBox(height: 12),
                 TextField(
                   controller: _total,

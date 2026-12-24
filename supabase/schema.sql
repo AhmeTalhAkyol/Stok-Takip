@@ -20,6 +20,7 @@ create table if not exists public.receipts (
   receipt_no text,
   receipt_date timestamptz not null,
   total_amount_kurus integer not null check (total_amount_kurus >= 0),
+  doc_type text not null default 'receipt' check (doc_type in ('receipt', 'invoice')),
   created_at timestamptz not null default now()
 );
 
@@ -133,6 +134,7 @@ alter table public.sale_items disable row level security;
 
 -- Mevcut kurulumları güvenle güncellemek için (yeni sütunlar):
 alter table public.products add column if not exists purchase_price_kurus integer not null default 0 check (purchase_price_kurus >= 0);
+alter table public.receipts add column if not exists doc_type text not null default 'receipt' check (doc_type in ('receipt', 'invoice'));
 alter table public.stock_entries add column if not exists vat_rate integer not null default 1 check (vat_rate in (0, 1, 10, 20));
 alter table public.sale_items add column if not exists vat_rate integer not null default 1 check (vat_rate in (0, 1, 10, 20));
 alter table public.sale_items add column if not exists vat_kurus integer not null default 0 check (vat_kurus >= 0);

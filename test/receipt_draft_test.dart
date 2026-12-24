@@ -41,7 +41,11 @@ void main() {
       isWeighted: true,
     ));
 
-    final draft = ReceiptDraft(supplierName: 'Toptancı', receiptDate: DateTime(2026, 12, 24));
+    final draft = ReceiptDraft(
+      supplierName: 'Toptancı',
+      receiptDate: DateTime(2026, 12, 24),
+      docType: ReceiptType.invoice,
+    );
     draft.putLine(DraftLine(
       barcode: '2701402',
       productName: 'Biber Salçası',
@@ -58,7 +62,9 @@ void main() {
 
     final summaries = await receipts.listReceipts();
     expect(summaries.length, 1);
+    expect(summaries.first.receipt.docType, ReceiptType.invoice);
     expect(summaries.first.computedTotalKurus, 15180);
+    expect(summaries.first.totalVatKurus, 150);
     expect(summaries.first.differenceKurus, 0);
 
     final details = await receipts.getEntries(receipt.id);
@@ -66,5 +72,31 @@ void main() {
     expect(details.single.entry.lineTotalFor(isWeighted: true), 15180);
     expect(draft.totalVatKurus, 150); // 151,80 TL içindeki %1 KDV = 1,50 TL
     expect(draft.netTotalKurus, 15030);
+
+    // Ayrıca bir Fiş (KDV'siz) ekleyelim -> fatura KDV toplamına dahil olmamalı.
+    final fisDraft = ReceiptDraft(
+      supplierName: 'Pazar',
+      receiptDate: DateTime(2026, 12, 24),
+      docType: ReceiptType.receipt,
+    );
+    fisDraft.putLine(DraftLine(
+      barcode: '2701402',
+      productName: 'Biber Salçası',
+      quantity: 1000,
+      unitPriceKurus: 10000,
+      isWeighted: true,
+      vatRate: 20, // fiş olduğu için yok sayılmalı
+    ));
+    expect(fisDraft.totalVatKurus, 0);
+    final (fis, fisEntries) = fisDraft.toRecords(totalAmountKurus: 10000);
+    await receipts.confirmReceipt(fis, fisEntries);
+
+    expect((await receipts.listReceipts(docType: ReceiptType.receipt)).length, 1);
+    expect((await receipts.listReceipts(docType: ReceiptType.invoice)).length, 1);
+
+    final invVat = await receipts.getInvoiceVatSummary();
+    expect(invVat.invoiceCount, 1);
+    expect(invVat.totalVatKurus, 150);
+    expect(invVat.vatByRate[1], 150);
   });
 }

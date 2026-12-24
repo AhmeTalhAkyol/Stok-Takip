@@ -402,7 +402,7 @@ class SupabaseSyncService extends ChangeNotifier {
     );
     final receipts = await _fetchTable(
       config,
-      'receipts?select=id,supplier_name,receipt_no,receipt_date,total_amount_kurus&order=id.asc',
+      'receipts?select=id,supplier_name,receipt_no,receipt_date,total_amount_kurus,doc_type&order=id.asc',
     );
     final entries = await _fetchTable(
       config,
@@ -451,6 +451,7 @@ class SupabaseSyncService extends ChangeNotifier {
             'receipt_no': r['receipt_no'] as String?,
             'receipt_date': DateTime.parse(r['receipt_date'] as String).toLocal().toIso8601String(),
             'total_amount_kurus': (r['total_amount_kurus'] as num).toInt(),
+            'doc_type': (r['doc_type'] as String?) ?? 'receipt',
           },
           conflictAlgorithm: ConflictAlgorithm.ignore,
         );
