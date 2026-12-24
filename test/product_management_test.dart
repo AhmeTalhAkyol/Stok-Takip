@@ -81,7 +81,7 @@ void main() {
         await tester.enterText(find.widgetWithText(TextFormField, 'Alış fiyatı (KDV hariç)'), '100');
         await tester.enterText(find.widgetWithText(TextFormField, 'Satış fiyatı (KDV hariç)'), '125,50');
         await tester.enterText(find.widgetWithText(TextFormField, 'Koli içi (ops.)'), '12');
-        await tester.tap(find.text('%20 (Kozmetik)'));
+        await tester.tap(find.text('%20'));
         await tester.pump();
         expect(find.textContaining('Alış KDV dahil (+%20): 120,00 ₺'), findsOneWidget);
         await tester.tap(find.text('Ürünü kaydet'));

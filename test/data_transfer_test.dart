@@ -220,4 +220,136 @@ void main() {
     final exported = CsvCodec.decode(utf8.decode(await transfer.exportProductsCsvBytes()));
     expect(exported.first, containsAll(['kdv_orani', 'kiloluk']));
   });
+
+  test('marka Excel (çok satırlı başlık, tekrar eden ara başlıklar, %10 KDV, çoklu sayfa) otomatik okunur',
+      () async {
+    final excel = Excel.createExcel();
+    final defaultSheet = excel.getDefaultSheet()!;
+
+    // Sayfa 1: Workbook 1 benzeri (#VALUE!, 2. satır başlık, ara başlık tekrarı, %10/%20 KDV)
+    final s1 = excel[defaultSheet];
+    s1.appendRow([TextCellValue('#VALUE!')]);
+    s1.appendRow([
+      TextCellValue(''),
+      TextCellValue('S.NO'),
+      TextCellValue('ÜRÜN BARKODU'),
+      TextCellValue('ÜRÜN'),
+      TextCellValue('GR - ML'),
+      TextCellValue('KOLİ\nİÇİ'),
+      TextCellValue('FİYATI'),
+      TextCellValue('PERAKENDE FİYATI'),
+      TextCellValue('KDV'),
+    ]);
+    s1.appendRow([
+      TextCellValue('BİTKİSEL KOZMETİK'),
+      IntCellValue(1),
+      TextCellValue('8680250144802'),
+      TextCellValue('H.P ALOEVERA JEL'),
+      TextCellValue('200 ML'),
+      IntCellValue(12),
+      DoubleCellValue(85.0),
+      DoubleCellValue(170.0),
+      DoubleCellValue(0.20),
+    ]);
+    // Tekrar eden ara başlık
+    s1.appendRow([
+      TextCellValue(''),
+      TextCellValue('S.NO'),
+      TextCellValue('ÜRÜN BARKODU'),
+      TextCellValue('ÜRÜN'),
+      TextCellValue('GR - ML'),
+      TextCellValue('KOLİ\nİÇİ'),
+      TextCellValue('FİYATI'),
+      TextCellValue('PERAKENDE FİYATI'),
+      TextCellValue('KDV'),
+    ]);
+    s1.appendRow([
+      TextCellValue('BİTKİSEL YAĞLAR'),
+      IntCellValue(2),
+      TextCellValue('8680250142600'),
+      TextCellValue('H.P ALABALIK YAĞI'),
+      TextCellValue('50 ML'),
+      IntCellValue(12),
+      DoubleCellValue(70.0),
+      DoubleCellValue(140.0),
+      DoubleCellValue(0.10),
+    ]);
+
+    // Sayfa 2: Workbook 2 benzeri (3 satırlı başlık + formül sütunu)
+    final s2 = excel['Bitkisel Kozmetik'];
+    s2.appendRow([TextCellValue('FİYAT LİSTESİ')]);
+    s2.appendRow([
+      TextCellValue(''),
+      TextCellValue(''),
+      TextCellValue(''),
+      TextCellValue(''),
+      TextCellValue('Koli'),
+      TextCellValue(''),
+      TextCellValue('Önerilen'),
+      TextCellValue('KDV dahil'),
+      TextCellValue('KDV hariç'),
+    ]);
+    s2.appendRow([
+      TextCellValue('Marka'),
+      TextCellValue('Barkodu'),
+      TextCellValue('Ürün'),
+      TextCellValue('Miktar'),
+      TextCellValue('içi'),
+      TextCellValue('KDV'),
+      TextCellValue('Perakende'),
+      TextCellValue('Toptan'),
+      TextCellValue('Toptan'),
+    ]);
+    s2.appendRow([
+      TextCellValue(''),
+      TextCellValue(''),
+      TextCellValue(''),
+      TextCellValue('(ml/gr)'),
+      TextCellValue('Adet'),
+      TextCellValue(''),
+      TextCellValue('Fiyatı'),
+      TextCellValue('Fiyatı'),
+      TextCellValue('Fiyatı'),
+    ]);
+    s2.appendRow([
+      TextCellValue('DESTEK'),
+      TextCellValue('8699649126572'),
+      TextCellValue('KOLLAGEN KREM'),
+      IntCellValue(50),
+      IntCellValue(3),
+      IntCellValue(20),
+      DoubleCellValue(495.0),
+      DoubleCellValue(240.0),
+      const FormulaCellValue('=+H5/1.2'),
+    ]);
+
+    // Sayfa 3: Barkodsuz şartlar sayfası -> otomatik atlanmalı
+    final s3 = excel['Şartlar'];
+    s3.appendRow([TextCellValue('ÇALIŞMA ŞARTLARI')]);
+    s3.appendRow([TextCellValue('İade alınmaz.')]);
+
+    final bytes = Uint8List.fromList(excel.encode()!);
+    final inspection = transfer.inspectExcelBytes(bytes);
+    expect(inspection.sheets.length, 2);
+    expect(inspection.skippedSheets, ['Şartlar']);
+
+    final plan = transfer.buildPlanFromInspection(inspection);
+    expect(plan.errors, isEmpty);
+    expect(plan.products.length, 3);
+
+    final aloe = plan.products.firstWhere((p) => p.barcode == '8680250144802');
+    expect(aloe.name, 'H.P ALOEVERA JEL 200 ML');
+    expect(aloe.vatRate, 20);
+    expect(aloe.packSize, 12);
+    expect(aloe.purchasePriceKurus, 8500);
+    expect(aloe.sellingPriceKurus, 14167); // 170 TL KDV dahil -> 141,67 TL KDV hariç
+
+    final alabalik = plan.products.firstWhere((p) => p.barcode == '8680250142600');
+    expect(alabalik.vatRate, 10);
+
+    final kollagen = plan.products.firstWhere((p) => p.barcode == '8699649126572');
+    expect(kollagen.name, 'DESTEK KOLLAGEN KREM 50');
+    expect(kollagen.purchasePriceKurus, 20000); // 240 TL KDV dahil -> 200 TL KDV hariç
+    expect(kollagen.vatRate, 20);
+  });
 }

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/money.dart';
 import '../../core/trusted_clock.dart';
 import '../../data/product_transfer_service.dart';
 import '../../data/supabase_sync_service.dart';
@@ -104,6 +105,7 @@ class _DataTransferScreenState extends State<DataTransferScreen> {
   Future<void> _importProducts() async {
     if (_busy) return;
     final service = context.read<ProductTransferService>();
+    final sync = context.read<SupabaseSyncService>();
     setState(() => _busy = true);
     try {
       final file = await FilePicker.pickFile(
@@ -115,9 +117,24 @@ class _DataTransferScreenState extends State<DataTransferScreen> {
 
       final bytes = await file.readAsBytes();
       final lowerName = file.name.toLowerCase();
-      final plan = lowerName.endsWith('.xlsx')
-          ? service.parseExcelBytes(bytes)
-          : service.parseCsvBytes(bytes);
+      final inspection = lowerName.endsWith('.xlsx')
+          ? service.inspectExcelBytes(bytes)
+          : service.inspectCsvBytes(bytes);
+
+      if (inspection.sheets.isEmpty) {
+        _showSnack('Dosyada okunabilir veri bulunamadı.', isError: true);
+        return;
+      }
+
+      final plan = await showDialog<ProductImportPlan>(
+        context: context,
+        builder: (ctx) => _ColumnMappingDialog(
+          fileName: file.name,
+          inspection: inspection,
+          service: service,
+        ),
+      );
+      if (plan == null || !mounted) return;
 
       if (plan.products.isEmpty) {
         final msg = plan.errors.isEmpty
@@ -137,6 +154,7 @@ class _DataTransferScreenState extends State<DataTransferScreen> {
       if (conflictMode == null || !mounted) return;
 
       final summary = await service.applyImport(plan, conflictMode: conflictMode);
+      sync.tryAutoSync();
       _showSnack(
         'Aktarım tamamlandı: ${summary.inserted} eklendi, '
         '${summary.updated} güncellendi, ${summary.skipped} atlandı.',
@@ -273,9 +291,9 @@ class _DataTransferScreenState extends State<DataTransferScreen> {
                       Text('Toplu Ürün Yükle (CSV / Excel)', style: theme.textTheme.titleMedium),
                       const SizedBox(height: 6),
                       const Text(
-                        'Beklenen sütunlar: barkod, urun_adi, satis_fiyati (opsiyonel: kdv_orani [0/1/20], '
-                        'mevcut_stok, koli_ici, kiloluk [0/1]). '
-                        'Baştaki sıfırları korumak için Excel\'de barkod sütununu "Metin" biçiminde tutun.',
+                        'Her türlü marka/tedarikçi Excel veya CSV listesini yükleyebilirsiniz. '
+                        'Çoklu sayfaları, farklı sütun isimlerini ve KDV oranlarını (%0/%1/%10/%20) otomatik tanır; '
+                        'gerekirse sütunları tek dokunuşla eşleştirebilirsiniz.',
                       ),
                       const SizedBox(height: 12),
                       Wrap(
@@ -442,6 +460,232 @@ class _DataTransferScreenState extends State<DataTransferScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _ColumnMappingDialog extends StatefulWidget {
+  const _ColumnMappingDialog({
+    required this.fileName,
+    required this.inspection,
+    required this.service,
+  });
+
+  final String fileName;
+  final SpreadsheetInspection inspection;
+  final ProductTransferService service;
+
+  @override
+  State<_ColumnMappingDialog> createState() => _ColumnMappingDialogState();
+}
+
+class _ColumnMappingDialogState extends State<_ColumnMappingDialog> {
+  late SheetColumnMapping _mapping;
+  late bool _sellIncludesVat;
+  late bool _purchaseIncludesVat;
+  bool _includeBrand = true;
+  bool _includeSize = true;
+
+  bool get _isSingleSheet => widget.inspection.sheets.length == 1;
+  ParsedImportSheet get _firstSheet => widget.inspection.sheets.first;
+
+  @override
+  void initState() {
+    super.initState();
+    _mapping = _firstSheet.suggestedMapping;
+    _sellIncludesVat = _mapping.sellingPriceIncludesVat;
+    _purchaseIncludesVat = _mapping.purchasePriceIncludesVat;
+  }
+
+  ProductImportPlan _buildPlan() => widget.service.buildPlanFromInspection(
+        widget.inspection,
+        singleSheetOverride: _isSingleSheet ? _mapping : null,
+        sellingPriceIncludesVatOverride: _sellIncludesVat,
+        purchasePriceIncludesVatOverride: _purchaseIncludesVat,
+        includeBrandPrefix: _includeBrand,
+        includeSizeSuffix: _includeSize,
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final plan = _buildPlan();
+    final canContinue = plan.products.isNotEmpty;
+
+    return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
+      title: const Text('Sütun Eşleştirme'),
+      content: SingleChildScrollView(
+        child: SizedBox(
+          width: 480,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(widget.fileName, style: theme.textTheme.labelMedium),
+              const SizedBox(height: 6),
+              Text(
+                _isSingleSheet
+                    ? 'Sayfa: ${_firstSheet.name} • ${plan.products.length} ürün algılandı'
+                    : '${widget.inspection.sheets.length} ürün sayfası algılandı '
+                        '(${widget.inspection.sheets.map((s) => s.name).join(', ')}) • '
+                        '${plan.products.length} ürün',
+                style: theme.textTheme.bodySmall,
+              ),
+              if (widget.inspection.skippedSheets.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(
+                  'Barkodsuz atlanan sayfalar: ${widget.inspection.skippedSheets.join(', ')}',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+              const Divider(height: 18),
+              if (_isSingleSheet) ...[
+                _colPicker(
+                  label: 'Barkod *',
+                  value: _mapping.barcodeIdx,
+                  onChanged: (v) => setState(() => _mapping = _mapping.copyWith(barcodeIdx: v)),
+                ),
+                _colPicker(
+                  label: 'Ürün Adı *',
+                  value: _mapping.nameIdx,
+                  onChanged: (v) => setState(() => _mapping = _mapping.copyWith(nameIdx: v)),
+                ),
+                _colPicker(
+                  label: 'Satış Fiyatı (Perakende)',
+                  value: _mapping.sellingPriceIdx,
+                  onChanged: (v) =>
+                      setState(() => _mapping = _mapping.copyWith(sellingPriceIdx: v)),
+                ),
+                _colPicker(
+                  label: 'Alış Fiyatı (Toptan)',
+                  value: _mapping.purchasePriceIdx,
+                  onChanged: (v) =>
+                      setState(() => _mapping = _mapping.copyWith(purchasePriceIdx: v)),
+                ),
+                _colPicker(
+                  label: 'KDV Oranı',
+                  value: _mapping.vatIdx,
+                  onChanged: (v) => setState(() => _mapping = _mapping.copyWith(vatIdx: v)),
+                ),
+                _colPicker(
+                  label: 'Koli İçi',
+                  value: _mapping.packIdx,
+                  onChanged: (v) => setState(() => _mapping = _mapping.copyWith(packIdx: v)),
+                ),
+                _colPicker(
+                  label: 'Gramaj / Boyut (ada eklenir)',
+                  value: _mapping.sizeIdx,
+                  onChanged: (v) => setState(() => _mapping = _mapping.copyWith(sizeIdx: v)),
+                ),
+                _colPicker(
+                  label: 'Marka (adın başına eklenir)',
+                  value: _mapping.brandIdx,
+                  onChanged: (v) => setState(() => _mapping = _mapping.copyWith(brandIdx: v)),
+                ),
+                _colPicker(
+                  label: 'Mevcut Stok',
+                  value: _mapping.stockIdx,
+                  onChanged: (v) => setState(() => _mapping = _mapping.copyWith(stockIdx: v)),
+                ),
+              ] else ...[
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Markayı ürün adının başına ekle'),
+                  value: _includeBrand,
+                  onChanged: (v) => setState(() => _includeBrand = v ?? true),
+                ),
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Gramaj / ml bilgisini ürün adına ekle'),
+                  value: _includeSize,
+                  onChanged: (v) => setState(() => _includeSize = v ?? true),
+                ),
+              ],
+              const Divider(height: 16),
+              CheckboxListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Dosyadaki satış fiyatı KDV dahil'),
+                subtitle: const Text('İşaretliyse KDV düşülerek KDV hariç kaydedilir'),
+                value: _sellIncludesVat,
+                onChanged: (v) => setState(() => _sellIncludesVat = v ?? false),
+              ),
+              CheckboxListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Dosyadaki alış fiyatı KDV dahil'),
+                subtitle: const Text('İşaretliyse KDV düşülerek KDV hariç kaydedilir'),
+                value: _purchaseIncludesVat,
+                onChanged: (v) => setState(() => _purchaseIncludesVat = v ?? false),
+              ),
+              if (plan.products.isNotEmpty) ...[
+                const Divider(height: 16),
+                Text('Örnek önizleme (ilk ${plan.products.length > 2 ? 2 : plan.products.length} ürün):',
+                    style: theme.textTheme.labelMedium),
+                const SizedBox(height: 4),
+                for (final p in plan.products.take(2))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      '• ${p.barcode} | ${p.name}\n'
+                      '  Alış: ${Money.format(p.purchasePriceKurus, withSymbol: true)} • '
+                      'Satış: ${Money.format(p.sellingPriceKurus, withSymbol: true)} (KDV hariç) • %${p.vatRate} KDV',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Vazgeç')),
+        FilledButton(
+          onPressed: canContinue ? () => Navigator.pop(context, plan) : null,
+          child: Text('Devam Et (${plan.products.length} ürün)'),
+        ),
+      ],
+    );
+  }
+
+  Widget _colPicker({
+    required String label,
+    required int value,
+    required ValueChanged<int> onChanged,
+  }) {
+    final headers = _firstSheet.headers;
+    final items = <DropdownMenuItem<int>>[
+      const DropdownMenuItem(value: -1, child: Text('— Kullanma —')),
+      for (var i = 0; i < headers.length; i++)
+        DropdownMenuItem(
+          value: i,
+          child: Text(
+            headers[i].isEmpty ? 'Sütun ${i + 1}' : '${i + 1}. ${headers[i]}',
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+    ];
+    final safeValue = (value >= -1 && value < headers.length) ? value : -1;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: DropdownButtonFormField<int>(
+        initialValue: safeValue,
+        isExpanded: true,
+        decoration: InputDecoration(
+          labelText: label,
+          isDense: true,
+          border: const OutlineInputBorder(),
+        ),
+        items: items,
+        onChanged: (v) {
+          if (v != null) onChanged(v);
+        },
       ),
     );
   }

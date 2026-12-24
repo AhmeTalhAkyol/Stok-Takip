@@ -388,11 +388,12 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
                       for (final rate in Product.supportedVatRates)
                         ChoiceChip(
                           label: Text(
-                            rate == 1
-                                ? '%1 (Gıda)'
-                                : rate == 20
-                                    ? '%20 (Kozmetik/Genel)'
-                                    : '%$rate',
+                            switch (rate) {
+                              1 => '%1 (Gıda)',
+                              10 => '%10',
+                              20 => '%20 (Kozmetik)',
+                              _ => '%$rate',
+                            },
                           ),
                           selected: _vatRate == rate,
                           onSelected: (_) => setState(() => _vatRate = rate),

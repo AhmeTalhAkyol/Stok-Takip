@@ -2,7 +2,7 @@ import '../core/money.dart';
 import '../core/scale_barcode.dart';
 
 class Product {
-  static const List<int> supportedVatRates = [0, 1, 20];
+  static const List<int> supportedVatRates = [0, 1, 10, 20];
 
   final String barcode; // TEXT: baştaki sıfırlar korunur
   final String name;

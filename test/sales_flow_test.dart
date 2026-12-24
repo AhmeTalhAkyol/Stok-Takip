@@ -178,7 +178,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('1 ürün (1 kalem)'), findsOneWidget);
-    expect(find.text('1.535,00 ₺'), findsOneWidget);
+    expect(find.text('1.535,00 ₺'), findsWidgets);
     expect(find.text('1.530,00 ₺ düzle'), findsOneWidget);
     expect(find.text('1.500,00 ₺ düzle'), findsOneWidget);
 

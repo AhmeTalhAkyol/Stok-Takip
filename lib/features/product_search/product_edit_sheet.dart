@@ -250,8 +250,9 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
                   SegmentedButton<int>(
                     segments: const [
                       ButtonSegment(value: 0, label: Text('%0')),
-                      ButtonSegment(value: 1, label: Text('%1 (Gıda)')),
-                      ButtonSegment(value: 20, label: Text('%20 (Kozmetik)')),
+                      ButtonSegment(value: 1, label: Text('%1')),
+                      ButtonSegment(value: 10, label: Text('%10')),
+                      ButtonSegment(value: 20, label: Text('%20')),
                     ],
                     selected: {_vatRate},
                     onSelectionChanged: (s) => setState(() => _vatRate = s.first),
