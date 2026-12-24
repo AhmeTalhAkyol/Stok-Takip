@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../core/barcode_scanner_view.dart';
 import '../../core/money.dart';
 import '../../core/scale_barcode.dart';
+import '../../core/scan_beep.dart';
 import '../../data/product_repository.dart';
 import '../../data/sale_repository.dart';
 import '../../data/supabase_sync_service.dart';
@@ -56,6 +57,7 @@ class _SalesScreenState extends State<SalesScreen> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.isActive != widget.isActive) {
       if (widget.isActive) {
+        _stabilizer.markResumed();
         _scanner.start();
       } else {
         _scanner.stop();
@@ -75,11 +77,12 @@ class _SalesScreenState extends State<SalesScreen> {
   void _onValidBarcode(String code) {
     if (_busy) return;
     if (code == _lastCode &&
-        DateTime.now().difference(_lastScanAt) < const Duration(milliseconds: 1500)) {
+        DateTime.now().difference(_lastScanAt) < const Duration(milliseconds: 3500)) {
       return;
     }
     _lastCode = code;
     _lastScanAt = DateTime.now();
+    ScanBeep.play();
     _addBarcode(code);
   }
 
@@ -93,15 +96,20 @@ class _SalesScreenState extends State<SalesScreen> {
   }
 
   Future<void> _addBarcode(String rawCode) async {
+    _busy = true;
     final repo = context.read<ProductRepository>();
     final messenger = ScaffoldMessenger.of(context);
     final scale = ScaleBarcode.tryParse(rawCode);
     final lookupBarcode = scale?.productKey ?? rawCode;
 
     final product = await repo.getByBarcode(lookupBarcode);
-    if (!mounted) return;
+    if (!mounted) {
+      _busy = false;
+      return;
+    }
 
     if (product == null) {
+      _busy = false;
       messenger.hideCurrentSnackBar();
       messenger.showSnackBar(
         SnackBar(
@@ -116,6 +124,7 @@ class _SalesScreenState extends State<SalesScreen> {
     }
 
     if (scale != null) {
+      _busy = false;
       if (scale.weightGrams <= 0) {
         messenger.showSnackBar(const SnackBar(content: Text('Etikette geçerli ağırlık yok.')));
         return;
@@ -134,6 +143,7 @@ class _SalesScreenState extends State<SalesScreen> {
       // Kiloluk ürünün ana barkodu elle okutulduysa gramaj sorulabilir.
       await _promptWeightAndAdd(product);
     } else {
+      _busy = false;
       _cart.addUnitProduct(product);
     }
   }
@@ -159,7 +169,11 @@ class _SalesScreenState extends State<SalesScreen> {
       messenger.showSnackBar(SnackBar(content: Text('Ürün eklenemedi: $e')));
     } finally {
       _busy = false;
-      if (mounted && widget.isActive) await _scanner.start();
+      if (mounted && widget.isActive) {
+        _lastScanAt = DateTime.now();
+        _stabilizer.markResumed();
+        await _scanner.start();
+      }
     }
   }
 
@@ -202,7 +216,11 @@ class _SalesScreenState extends State<SalesScreen> {
     } finally {
       ctrl.dispose();
       _busy = false;
-      if (mounted && widget.isActive) await _scanner.start();
+      if (mounted && widget.isActive) {
+        _lastScanAt = DateTime.now();
+        _stabilizer.markResumed();
+        await _scanner.start();
+      }
     }
   }
 
@@ -245,7 +263,11 @@ class _SalesScreenState extends State<SalesScreen> {
       );
     } finally {
       _busy = false;
-      if (mounted && widget.isActive) await _scanner.start();
+      if (mounted && widget.isActive) {
+        _lastScanAt = DateTime.now();
+        _stabilizer.markResumed();
+        await _scanner.start();
+      }
     }
   }
 
@@ -270,7 +292,11 @@ class _SalesScreenState extends State<SalesScreen> {
               await Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const SalesReportScreen()),
               );
-              if (mounted && widget.isActive) await _scanner.start();
+              if (mounted && widget.isActive) {
+                _lastScanAt = DateTime.now();
+                _stabilizer.markResumed();
+                await _scanner.start();
+              }
             },
           ),
           ListenableBuilder(
@@ -360,7 +386,8 @@ class _SalesScreenState extends State<SalesScreen> {
                             title: Text(l.productName),
                             subtitle: Text(
                               '${ScaleBarcode.formatQuantity(l.quantity, isWeighted: l.isWeighted)} × '
-                              '${Money.format(l.unitPriceKurus)}${l.isWeighted ? ' ₺/kg' : ' ₺'}',
+                              '${Money.format(l.unitPriceKurus)}${l.isWeighted ? ' ₺/kg' : ' ₺'}'
+                              '${l.vatRate > 0 ? ' + %${l.vatRate} KDV (${Money.format(l.vatKurus, withSymbol: true)})' : ''}',
                             ),
                             trailing: Row(
                               mainAxisSize: MainAxisSize.min,
@@ -401,7 +428,9 @@ class _SalesScreenState extends State<SalesScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              '${_cart.totalPackageCount} ürün • ${_cart.lineCount} kalem',
+                              '${_cart.totalPackageCount} ürün • '
+                              'KDV hariç: ${Money.format(_cart.netSubtotalKurus, withSymbol: true)} • '
+                              'KDV: ${Money.format(_cart.totalVatKurus, withSymbol: true)}',
                               style: theme.textTheme.labelMedium,
                             ),
                             Text(

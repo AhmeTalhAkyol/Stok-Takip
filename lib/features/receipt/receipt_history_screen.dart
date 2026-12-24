@@ -292,66 +292,102 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
                     if (entries.isEmpty) {
                       return const Center(child: Text('Bu fişte satır bulunamadı.'));
                     }
-                    return ListView.separated(
-                      itemCount: entries.length,
-                      separatorBuilder: (_, _) => const Divider(height: 1),
-                      itemBuilder: (_, i) {
-                        final item = entries[i];
-                        final e = item.entry;
-                        return ListTile(
-                          title: Text(item.productName),
-                          subtitle: Text(
-                            '${e.barcode}  •  '
-                            '${ScaleBarcode.formatQuantity(e.quantity, isWeighted: item.isWeighted)} × '
-                            '${Money.format(e.unitPurchasePriceKurus, withSymbol: true)}'
-                            '${item.isWeighted ? '/kg' : ''}',
+                    var totalVatKurus = 0;
+                    final vatByRate = <int, int>{};
+                    for (final item in entries) {
+                      final vat = item.entry.vatFor(isWeighted: item.isWeighted);
+                      totalVatKurus += vat;
+                      if (vat > 0) {
+                        vatByRate[item.entry.vatRate] =
+                            (vatByRate[item.entry.vatRate] ?? 0) + vat;
+                      }
+                    }
+                    final netTotalKurus = summary.computedTotalKurus - totalVatKurus;
+                    final vatRatesSorted = vatByRate.entries.toList()
+                      ..sort((a, b) => a.key.compareTo(b.key));
+
+                    return Column(
+                      children: [
+                        Expanded(
+                          child: ListView.separated(
+                            itemCount: entries.length,
+                            separatorBuilder: (_, _) => const Divider(height: 1),
+                            itemBuilder: (_, i) {
+                              final item = entries[i];
+                              final e = item.entry;
+                              final vat = e.vatFor(isWeighted: item.isWeighted);
+                              return ListTile(
+                                title: Text(item.productName),
+                                subtitle: Text(
+                                  '${e.barcode}  •  '
+                                  '${ScaleBarcode.formatQuantity(e.quantity, isWeighted: item.isWeighted)} × '
+                                  '${Money.format(e.unitPurchasePriceKurus, withSymbol: true)}'
+                                  '${item.isWeighted ? '/kg' : ''}'
+                                  '${e.vatRate > 0 ? '  •  KDV %${e.vatRate} (${Money.format(vat, withSymbol: true)})' : ''}',
+                                ),
+                                trailing: Text(
+                                  Money.format(
+                                    e.lineTotalFor(isWeighted: item.isWeighted),
+                                    withSymbol: true,
+                                  ),
+                                  style: theme.textTheme.titleSmall,
+                                ),
+                              );
+                            },
                           ),
-                          trailing: Text(
-                            Money.format(
-                              e.lineTotalFor(isWeighted: item.isWeighted),
-                              withSymbol: true,
+                        ),
+                        Material(
+                          color: theme.colorScheme.surfaceContainerHigh,
+                          child: SafeArea(
+                            top: false,
+                            child: Padding(
+                              padding: const EdgeInsets.all(14),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _totalRow(
+                                    theme,
+                                    'KDV hariç toplam',
+                                    Money.format(netTotalKurus, withSymbol: true),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  _totalRow(
+                                    theme,
+                                    vatRatesSorted.isEmpty
+                                        ? 'Ödenen KDV'
+                                        : 'Ödenen KDV (${vatRatesSorted.map((e) => '%${e.key}: ${Money.format(e.value, withSymbol: true)}').join(', ')})',
+                                    Money.format(totalVatKurus, withSymbol: true),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  _totalRow(
+                                    theme,
+                                    'Satırlar toplamı (KDV dahil)',
+                                    Money.format(summary.computedTotalKurus, withSymbol: true),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  _totalRow(
+                                    theme,
+                                    'Fiş dip toplamı',
+                                    Money.format(r.totalAmountKurus, withSymbol: true),
+                                    bold: true,
+                                  ),
+                                  if (diff != 0) ...[
+                                    const SizedBox(height: 4),
+                                    _totalRow(
+                                      theme,
+                                      'Fark',
+                                      '${diff > 0 ? '+' : ''}${Money.format(diff, withSymbol: true)}',
+                                      color: theme.colorScheme.error,
+                                    ),
+                                  ],
+                                ],
+                              ),
                             ),
-                            style: theme.textTheme.titleSmall,
                           ),
-                        );
-                      },
+                        ),
+                      ],
                     );
                   },
-                ),
-              ),
-              Material(
-                color: theme.colorScheme.surfaceContainerHigh,
-                child: SafeArea(
-                  top: false,
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _totalRow(
-                          theme,
-                          'Satırlar toplamı',
-                          Money.format(summary.computedTotalKurus, withSymbol: true),
-                        ),
-                        const SizedBox(height: 4),
-                        _totalRow(
-                          theme,
-                          'Fiş dip toplamı',
-                          Money.format(r.totalAmountKurus, withSymbol: true),
-                          bold: true,
-                        ),
-                        if (diff != 0) ...[
-                          const SizedBox(height: 4),
-                          _totalRow(
-                            theme,
-                            'Fark',
-                            '${diff > 0 ? '+' : ''}${Money.format(diff, withSymbol: true)}',
-                            color: theme.colorScheme.error,
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
                 ),
               ),
             ],

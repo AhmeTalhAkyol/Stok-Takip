@@ -31,10 +31,12 @@ void main() {
     for (var ms = 500; ms <= 5000; ms += 500) {
       expect(s.feed('8697236135556', now: t0.add(Duration(milliseconds: ms))), isNull);
     }
-    // Barkod kadrajdan çıkarılıp 2 sn beklendikten sonra tekrar okutulabilir
+    // 2 sn odak kaybında bile aynı barkod hâlâ engellenir (3.5 sn koruma)
     expect(s.feed('8697236135556', now: t0.add(const Duration(milliseconds: 7000))), isNull);
+    // Barkod kadrajdan çıkarılıp 3.5 sn'den fazla beklendikten sonra tekrar okutulabilir
+    expect(s.feed('8697236135556', now: t0.add(const Duration(milliseconds: 11000))), isNull);
     expect(
-      s.feed('8697236135556', now: t0.add(const Duration(milliseconds: 7120))),
+      s.feed('8697236135556', now: t0.add(const Duration(milliseconds: 11120))),
       '8697236135556',
     );
   });

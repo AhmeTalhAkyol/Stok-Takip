@@ -98,7 +98,9 @@ class SaleRepository {
         p.name AS product_name,
         si.is_weighted,
         si.quantity,
-        si.line_total_kurus
+        si.line_total_kurus,
+        si.vat_rate,
+        si.vat_kurus
       FROM sale_items si
       JOIN sales s ON s.id = si.sale_id
       JOIN products p ON p.barcode = si.barcode
@@ -106,8 +108,16 @@ class SaleRepository {
     ''', [sqlFrom, sqlTo]);
 
     final byKey = <(String, String, bool), (int qty, int rev)>{};
+    var totalVatKurus = 0;
+    final vatByRate = <int, int>{};
     for (final r in itemRows) {
       if (!matchingIds.contains(r['sale_id'] as String)) continue;
+      final vatRate = (r['vat_rate'] as int?) ?? 1;
+      final vatKurus = (r['vat_kurus'] as num?)?.toInt() ?? 0;
+      totalVatKurus += vatKurus;
+      if (vatKurus > 0) {
+        vatByRate[vatRate] = (vatByRate[vatRate] ?? 0) + vatKurus;
+      }
       final key = (
         r['barcode'] as String,
         r['product_name'] as String,
@@ -143,6 +153,8 @@ class SaleRepository {
       adjustedSaleCount: adjustedSaleCount,
       cashTotalKurus: cashTotalKurus,
       cardTotalKurus: cardTotalKurus,
+      totalVatKurus: totalVatKurus,
+      vatByRate: vatByRate,
       byProduct: byProduct,
     );
   }

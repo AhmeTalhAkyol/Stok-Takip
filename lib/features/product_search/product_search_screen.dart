@@ -333,7 +333,12 @@ class _ProductCard extends StatelessWidget {
               Row(
                 children: [
                   _Info(
-                    label: p.isWeighted ? 'Satış fiyatı (kg)' : 'Satış fiyatı',
+                    label: p.isWeighted ? 'Satış (KDV dahil/kg)' : 'Satış (KDV dahil)',
+                    value: '${Money.format(p.sellingPriceWithVatKurus, withSymbol: true)}'
+                        '${p.isWeighted ? '/kg' : ''}',
+                  ),
+                  _Info(
+                    label: 'Satış (KDV hariç)',
                     value: '${Money.format(p.sellingPriceKurus, withSymbol: true)}'
                         '${p.isWeighted ? '/kg' : ''}',
                   ),
@@ -345,7 +350,15 @@ class _ProductCard extends StatelessWidget {
               ),
               const Divider(height: 20),
               if (last == null)
-                Text('Henüz alış kaydı yok', style: theme.textTheme.bodyMedium)
+                Text(
+                  p.purchasePriceKurus > 0
+                      ? 'Alış (KDV hariç): ${Money.format(p.purchasePriceKurus, withSymbol: true)}'
+                          '${p.isWeighted ? '/kg' : ''}  •  KDV dahil: '
+                          '${Money.format(p.purchasePriceWithVatKurus, withSymbol: true)}'
+                          '${p.isWeighted ? '/kg' : ''}'
+                      : 'Henüz alış kaydı yok',
+                  style: theme.textTheme.bodyMedium,
+                )
               else
                 Row(
                   children: [

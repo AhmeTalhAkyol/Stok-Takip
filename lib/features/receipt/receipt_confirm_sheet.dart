@@ -75,7 +75,15 @@ class _ReceiptConfirmSheetState extends State<ReceiptConfirmSheet> {
                     '${draft.receiptNo == null ? '' : '  •  No: ${draft.receiptNo}'}'),
                 const SizedBox(height: 12),
                 _row(theme, 'Kalem / adet', '${draft.lines.length} / ${draft.totalQuantity}'),
-                _row(theme, 'Hesaplanan toplam', Money.format(_computed, withSymbol: true), bold: true),
+                _row(theme, 'KDV hariç ara toplam', Money.format(draft.netTotalKurus, withSymbol: true)),
+                _row(
+                  theme,
+                  draft.vatBreakdown.isEmpty
+                      ? 'Toplam KDV'
+                      : 'Toplam KDV (${draft.vatBreakdown.entries.map((e) => '%${e.key}: ${Money.format(e.value, withSymbol: true)}').join(', ')})',
+                  Money.format(draft.totalVatKurus, withSymbol: true),
+                ),
+                _row(theme, 'Hesaplanan toplam (KDV dahil)', Money.format(_computed, withSymbol: true), bold: true),
                 const SizedBox(height: 12),
                 TextField(
                   controller: _total,

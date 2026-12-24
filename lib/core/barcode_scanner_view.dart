@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import 'scan_beep.dart';
+
 /// Market/depo barkodları için güvenli format ve doğrulama yardımcıları.
 ///
 /// Türkiye'de perakende barkodları EAN-13 / EAN-8'dir. `upcA`, `upcE`, `itf2of5` ve
@@ -76,7 +78,7 @@ class BarcodeValidator {
 class BarcodeStabilizer {
   BarcodeStabilizer({
     this.confirmWindow = const Duration(milliseconds: 900),
-    this.duplicateCooldown = const Duration(milliseconds: 1800),
+    this.duplicateCooldown = const Duration(milliseconds: 3500),
   });
 
   final Duration confirmWindow;
@@ -280,6 +282,7 @@ class _SingleBarcodeScanScreenState extends State<_SingleBarcodeScanScreen> {
   void _onScanned(String code) {
     if (_popped || !mounted) return;
     _popped = true;
+    ScanBeep.play();
     Navigator.of(context).pop(code);
   }
 

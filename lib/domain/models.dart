@@ -1,3 +1,4 @@
+import '../core/money.dart';
 import '../core/scale_barcode.dart';
 
 class Product {
@@ -5,10 +6,11 @@ class Product {
 
   final String barcode; // TEXT: baştaki sıfırlar korunur
   final String name;
-  final int sellingPriceKurus; // adet ürün: ₺/adet, tartılı ürün: ₺/kg (kuruş)
+  final int sellingPriceKurus; // KDV HARİÇ satış fiyatı (adet: ₺/adet, tartılı: ₺/kg)
+  final int purchasePriceKurus; // KDV HARİÇ alış fiyatı (adet: ₺/adet, tartılı: ₺/kg)
   final int currentStock; // adet ürün: adet, tartılı ürün: gram
   final int? packSize;
-  final int vatRate; // KDV yüzdesi: 0, 1 (varsayılan), 10, 20
+  final int vatRate; // KDV yüzdesi: 0, 1 (varsayılan), 20
   final bool isWeighted;
   final bool isActive;
 
@@ -16,6 +18,7 @@ class Product {
     required this.barcode,
     required this.name,
     this.sellingPriceKurus = 0,
+    this.purchasePriceKurus = 0,
     this.currentStock = 0,
     this.packSize,
     this.vatRate = 1,
@@ -23,10 +26,14 @@ class Product {
     this.isActive = true,
   });
 
+  int get sellingPriceWithVatKurus => Money.addVat(sellingPriceKurus, vatRate);
+  int get purchasePriceWithVatKurus => Money.addVat(purchasePriceKurus, vatRate);
+
   factory Product.fromMap(Map<String, Object?> m) => Product(
         barcode: m['barcode'] as String,
         name: m['name'] as String,
         sellingPriceKurus: m['selling_price_kurus'] as int,
+        purchasePriceKurus: (m['purchase_price_kurus'] as int?) ?? 0,
         currentStock: m['current_stock'] as int,
         packSize: m['pack_size'] as int?,
         vatRate: (m['vat_rate'] as int?) ?? 1,
@@ -38,6 +45,7 @@ class Product {
         'barcode': barcode,
         'name': name,
         'selling_price_kurus': sellingPriceKurus,
+        'purchase_price_kurus': purchasePriceKurus,
         'current_stock': currentStock,
         'pack_size': packSize,
         'vat_rate': vatRate,
@@ -83,7 +91,8 @@ class StockEntry {
   final String receiptId;
   final String barcode;
   final int quantity;
-  final int unitPurchasePriceKurus;
+  final int unitPurchasePriceKurus; // KDV DAHİL birim/kg alış fiyatı (kuruş)
+  final int vatRate;
 
   const StockEntry({
     required this.id,
@@ -91,6 +100,7 @@ class StockEntry {
     required this.barcode,
     required this.quantity,
     required this.unitPurchasePriceKurus,
+    this.vatRate = 1,
   });
 
   int get lineTotalKurus => quantity * unitPurchasePriceKurus;
@@ -99,12 +109,16 @@ class StockEntry {
       ? ScaleBarcode.lineTotalKurus(quantity, unitPurchasePriceKurus)
       : quantity * unitPurchasePriceKurus;
 
+  int vatFor({required bool isWeighted}) =>
+      Money.vatFromGross(lineTotalFor(isWeighted: isWeighted), vatRate);
+
   factory StockEntry.fromMap(Map<String, Object?> m) => StockEntry(
         id: m['id'] as String,
         receiptId: m['receipt_id'] as String,
         barcode: m['barcode'] as String,
         quantity: m['quantity'] as int,
         unitPurchasePriceKurus: m['unit_purchase_price_kurus'] as int,
+        vatRate: (m['vat_rate'] as int?) ?? 1,
       );
 
   Map<String, Object?> toMap() => {
@@ -113,6 +127,7 @@ class StockEntry {
         'barcode': barcode,
         'quantity': quantity,
         'unit_purchase_price_kurus': unitPurchasePriceKurus,
+        'vat_rate': vatRate,
       };
 }
 
@@ -215,8 +230,10 @@ class SaleItem {
   final String barcode;
   final int quantity; // adet veya gram
   final bool isWeighted;
-  final int unitPriceKurus; // adet fiyatı veya kg fiyatı (kuruş)
-  final int lineTotalKurus;
+  final int unitPriceKurus; // KDV HARİÇ adet fiyatı veya kg fiyatı (kuruş)
+  final int lineTotalKurus; // KDV DAHİL satır toplamı (kuruş)
+  final int vatRate;
+  final int vatKurus;
 
   const SaleItem({
     required this.id,
@@ -226,6 +243,8 @@ class SaleItem {
     required this.isWeighted,
     required this.unitPriceKurus,
     required this.lineTotalKurus,
+    this.vatRate = 1,
+    this.vatKurus = 0,
   });
 
   factory SaleItem.fromMap(Map<String, Object?> m) => SaleItem(
@@ -236,6 +255,8 @@ class SaleItem {
         isWeighted: ((m['is_weighted'] as int?) ?? 0) == 1,
         unitPriceKurus: m['unit_price_kurus'] as int,
         lineTotalKurus: m['line_total_kurus'] as int,
+        vatRate: (m['vat_rate'] as int?) ?? 1,
+        vatKurus: (m['vat_kurus'] as int?) ?? 0,
       );
 
   Map<String, Object?> toMap() => {
@@ -246,6 +267,8 @@ class SaleItem {
         'is_weighted': isWeighted ? 1 : 0,
         'unit_price_kurus': unitPriceKurus,
         'line_total_kurus': lineTotalKurus,
+        'vat_rate': vatRate,
+        'vat_kurus': vatKurus,
       };
 }
 
@@ -267,12 +290,14 @@ class ProductSalesSummary {
 
 class SalesReportSummary {
   final int saleCount;
-  final int subtotalKurus;
-  final int finalTotalKurus;
+  final int subtotalKurus; // KDV dahil liste toplamı
+  final int finalTotalKurus; // KDV dahil tahsil edilen toplam
   final int totalAdjustmentKurus;
   final int adjustedSaleCount;
   final int cashTotalKurus;
   final int cardTotalKurus;
+  final int totalVatKurus;
+  final Map<int, int> vatByRate; // KDV oranı -> kuruş toplamı
   final List<ProductSalesSummary> byProduct;
 
   const SalesReportSummary({
@@ -283,6 +308,10 @@ class SalesReportSummary {
     required this.adjustedSaleCount,
     required this.cashTotalKurus,
     required this.cardTotalKurus,
+    this.totalVatKurus = 0,
+    this.vatByRate = const {},
     required this.byProduct,
   });
+
+  int get netSubtotalKurus => subtotalKurus - totalVatKurus;
 }

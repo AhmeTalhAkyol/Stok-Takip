@@ -5,7 +5,7 @@ class AppDatabase {
   AppDatabase._(this.db);
   final Database db;
 
-  static const _version = 5;
+  static const _version = 6;
 
   /// [path] verilmezse uygulamanın veritabanı klasörü kullanılır.
   /// Testlerde [inMemoryDatabasePath] verilebilir.
@@ -29,6 +29,20 @@ class AppDatabase {
             'ALTER TABLE products ADD COLUMN vat_rate INTEGER NOT NULL DEFAULT 1',
           );
         }
+        if (oldV < 6) {
+          await db.execute(
+            'ALTER TABLE products ADD COLUMN purchase_price_kurus INTEGER NOT NULL DEFAULT 0',
+          );
+          await db.execute(
+            'ALTER TABLE stock_entries ADD COLUMN vat_rate INTEGER NOT NULL DEFAULT 1',
+          );
+          await db.execute(
+            'ALTER TABLE sale_items ADD COLUMN vat_rate INTEGER NOT NULL DEFAULT 1',
+          );
+          await db.execute(
+            'ALTER TABLE sale_items ADD COLUMN vat_kurus INTEGER NOT NULL DEFAULT 0',
+          );
+        }
       },
     );
     return AppDatabase._(db);
@@ -40,6 +54,7 @@ class AppDatabase {
         barcode TEXT PRIMARY KEY,
         name TEXT NOT NULL,
         selling_price_kurus INTEGER NOT NULL DEFAULT 0,
+        purchase_price_kurus INTEGER NOT NULL DEFAULT 0,
         current_stock INTEGER NOT NULL DEFAULT 0,
         pack_size INTEGER,
         vat_rate INTEGER NOT NULL DEFAULT 1,
@@ -63,7 +78,8 @@ class AppDatabase {
         receipt_id TEXT NOT NULL REFERENCES receipts(id),
         barcode TEXT NOT NULL REFERENCES products(barcode),
         quantity INTEGER NOT NULL,
-        unit_purchase_price_kurus INTEGER NOT NULL
+        unit_purchase_price_kurus INTEGER NOT NULL,
+        vat_rate INTEGER NOT NULL DEFAULT 1
       )''');
     await db.execute('CREATE INDEX idx_entries_barcode ON stock_entries(barcode)');
     await db.execute('CREATE INDEX idx_entries_receipt ON stock_entries(receipt_id)');
@@ -91,7 +107,9 @@ class AppDatabase {
         quantity INTEGER NOT NULL,
         is_weighted INTEGER NOT NULL DEFAULT 0,
         unit_price_kurus INTEGER NOT NULL,
-        line_total_kurus INTEGER NOT NULL
+        line_total_kurus INTEGER NOT NULL,
+        vat_rate INTEGER NOT NULL DEFAULT 1,
+        vat_kurus INTEGER NOT NULL DEFAULT 0
       )''');
     await db.execute('CREATE INDEX IF NOT EXISTS idx_sale_items_sale ON sale_items(sale_id)');
     await db.execute('CREATE INDEX IF NOT EXISTS idx_sale_items_barcode ON sale_items(barcode)');

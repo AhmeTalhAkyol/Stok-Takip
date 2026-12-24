@@ -64,5 +64,7 @@ void main() {
     final details = await receipts.getEntries(receipt.id);
     expect(details.single.isWeighted, true);
     expect(details.single.entry.lineTotalFor(isWeighted: true), 15180);
+    expect(draft.totalVatKurus, 150); // 151,80 TL içindeki %1 KDV = 1,50 TL
+    expect(draft.netTotalKurus, 15030);
   });
 }

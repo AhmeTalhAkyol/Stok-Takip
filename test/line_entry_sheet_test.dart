@@ -66,6 +66,7 @@ void main() {
     final r = await _open(tester, product: product, interact: () async {
       await tester.tap(find.text('+24'));
       await tester.tap(find.text('Satır toplamı'));
+      await tester.tap(find.text('KDV dahil'));
       await tester.pump();
       await tester.enterText(find.widgetWithText(TextFormField, 'Satır toplamı (₺)'), '600');
       await tester.pump();
@@ -76,17 +77,18 @@ void main() {
     expect(r.unitPriceKurus, 2500);
   });
 
-  testWidgets('kayıtsız ürün oluşturulur', (tester) async {
+  testWidgets('kayıtsız ürün oluşturulur (varsayılan KDV hariç %1)', (tester) async {
     final r = await _open(tester, interact: () async {
       expect(find.text('Kayıtlı olmayan ürün'), findsOneWidget);
       await tester.enterText(find.widgetWithText(TextFormField, 'Ürün adı *'), 'Yeni Ürün');
       await tester.enterText(find.widgetWithText(TextFormField, 'Adet'), '3');
-      await tester.enterText(find.widgetWithText(TextFormField, 'Birim alış fiyatı (₺)'), '10,5');
+      await tester.enterText(find.widgetWithText(TextFormField, 'Birim alış fiyatı (₺)'), '10,00');
       await tester.tap(find.text('Ürünü oluştur ve ekle'));
     });
     expect(r!.newProduct!.name, 'Yeni Ürün');
     expect(r.newProduct!.barcode, '0012345');
-    expect(r.unitPriceKurus, 1050);
+    expect(r.newProduct!.purchasePriceKurus, 1000);
+    expect(r.unitPriceKurus, 1010); // 10,00 + %1 KDV
   });
 
   testWidgets('taslakta varsa üstüne ekle / güncelle seçeneği', (tester) async {
@@ -205,7 +207,8 @@ void main() {
           '100',
         );
         await tester.pump();
-        expect(find.text('Satır toplamı: 150,00 ₺'), findsOneWidget);
+        // Varsayılan KDV hariç + %1 -> 1,500 kg × 101,00 ₺ = 151,50 ₺
+        expect(find.textContaining('toplam 151,50 ₺'), findsOneWidget);
         await tester.tap(find.text('Ürünü oluştur ve ekle'));
       },
     );

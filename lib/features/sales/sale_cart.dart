@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/money.dart';
 import '../../core/scale_barcode.dart';
 import '../../core/trusted_clock.dart';
 import '../../domain/models.dart';
@@ -13,6 +14,7 @@ class SaleCartLine {
     required this.isWeighted,
     required this.quantity,
     required this.unitPriceKurus,
+    this.vatRate = 1,
   });
 
   final String lineId;
@@ -23,12 +25,22 @@ class SaleCartLine {
   /// Adetli üründe adet, kiloluk üründe gram.
   int quantity;
 
-  /// Adetli üründe adet fiyatı, kiloluk üründe kg fiyatı (kuruş).
+  /// KDV HARİÇ birim fiyat (adetli: ₺/adet, kiloluk: ₺/kg kuruş).
   final int unitPriceKurus;
 
-  int get lineTotalKurus => isWeighted
+  /// Ürünün KDV oranı (0, 1, 20).
+  final int vatRate;
+
+  /// KDV hariç satır toplamı (kuruş).
+  int get netLineTotalKurus => isWeighted
       ? ScaleBarcode.lineTotalKurus(quantity, unitPriceKurus)
       : quantity * unitPriceKurus;
+
+  /// Satır KDV tutarı (kuruş).
+  int get vatKurus => Money.vatFromNet(netLineTotalKurus, vatRate);
+
+  /// KDV dahil satır toplamı (müşterinin ödeyeceği tutar, kuruş).
+  int get lineTotalKurus => netLineTotalKurus + vatKurus;
 }
 
 class SaleCart extends ChangeNotifier {
@@ -43,6 +55,24 @@ class SaleCart extends ChangeNotifier {
   int get totalPackageCount =>
       _lines.fold(0, (sum, l) => sum + (l.isWeighted ? 1 : l.quantity));
 
+  /// KDV hariç ara toplam (kuruş).
+  int get netSubtotalKurus => _lines.fold(0, (sum, l) => sum + l.netLineTotalKurus);
+
+  /// Toplam KDV tutarı (kuruş).
+  int get totalVatKurus => _lines.fold(0, (sum, l) => sum + l.vatKurus);
+
+  /// KDV oranına göre KDV dağılımı (ör. {1: 150, 20: 2000}).
+  Map<int, int> get vatBreakdown {
+    final map = <int, int>{};
+    for (final l in _lines) {
+      if (l.vatKurus > 0) {
+        map[l.vatRate] = (map[l.vatRate] ?? 0) + l.vatKurus;
+      }
+    }
+    return map;
+  }
+
+  /// KDV dahil liste toplamı (kuruş).
   int get subtotalKurus => _lines.fold(0, (sum, l) => sum + l.lineTotalKurus);
 
   /// Adetli ürün ekler; sepette zaten varsa adedini 1 artırır.
@@ -61,6 +91,7 @@ class SaleCart extends ChangeNotifier {
       isWeighted: false,
       quantity: 1,
       unitPriceKurus: product.sellingPriceKurus,
+      vatRate: product.vatRate,
     ));
     notifyListeners();
   }
@@ -75,6 +106,7 @@ class SaleCart extends ChangeNotifier {
       isWeighted: true,
       quantity: weightGrams,
       unitPriceKurus: product.sellingPriceKurus,
+      vatRate: product.vatRate,
     ));
     notifyListeners();
   }
@@ -139,6 +171,8 @@ class SaleCart extends ChangeNotifier {
           isWeighted: l.isWeighted,
           unitPriceKurus: l.unitPriceKurus,
           lineTotalKurus: l.lineTotalKurus,
+          vatRate: l.vatRate,
+          vatKurus: l.vatKurus,
         ),
     ];
     return (sale, items);

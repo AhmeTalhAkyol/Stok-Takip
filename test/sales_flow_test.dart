@@ -43,31 +43,37 @@ void main() {
       final salca = (await products.getByBarcode('2701402'))!;
       final sut = (await products.getByBarcode('8690000000012'))!;
 
-      // 1. Satış (Nakit): 1,012 kg salça (151,80 TL) -> 150,00 TL'ye yuvarlandı (-1,80 TL)
+      // 1. Satış (Nakit): 1,012 kg salça (KDV hariç 151,80 TL + %1 KDV 1,52 TL = 153,32 TL)
+      // -> 150,00 TL'ye yuvarlandı (-3,32 TL)
       final cart1 = SaleCart();
       final scale = ScaleBarcode.tryParse('2701402010120')!;
       cart1.addWeightedProduct(salca, scale.weightGrams);
-      expect(cart1.subtotalKurus, 15180);
+      expect(cart1.netSubtotalKurus, 15180);
+      expect(cart1.totalVatKurus, 152);
+      expect(cart1.subtotalKurus, 15332);
 
       final (sale1, items1) = cart1.toRecords(
         paymentMethod: PaymentMethod.cash,
         finalTotalKurus: 15000,
         now: DateTime(2026, 12, 23, 10, 0),
       );
-      expect(sale1.priceAdjustmentKurus, -180);
+      expect(sale1.priceAdjustmentKurus, -332);
       await sales.recordSale(sale1, items1);
 
-      // 2. Satış (Kredi Kartı): 0,500 kg salça (75,00 TL) + 2 adet süt (65,00 TL) = 140,00 TL
+      // 2. Satış (Kredi Kartı): 0,500 kg salça (net 75,00 + %1 KDV 0,75 = 75,75)
+      // + 2 adet süt (net 65,00 + %1 KDV 0,65 = 65,65) = 141,40 TL
       final cart2 = SaleCart();
       cart2.addWeightedProduct(salca, 500);
       cart2.addUnitProduct(sut);
       cart2.addUnitProduct(sut);
-      expect(cart2.subtotalKurus, 14000);
+      expect(cart2.netSubtotalKurus, 14000);
+      expect(cart2.totalVatKurus, 140);
+      expect(cart2.subtotalKurus, 14140);
       expect(cart2.totalPackageCount, 3);
 
       final (sale2, items2) = cart2.toRecords(
         paymentMethod: PaymentMethod.card,
-        finalTotalKurus: 14000,
+        finalTotalKurus: 14140,
         now: DateTime(2026, 12, 23, 14, 30),
       );
       await sales.recordSale(sale2, items2);
@@ -76,18 +82,21 @@ void main() {
       expect((await products.getByBarcode('2701402'))!.currentStock, 3488);
       expect((await products.getByBarcode('8690000000012'))!.currentStock, 18);
 
-      // Gün sonu raporu
+      // Gün sonu raporu (KDV toplamı ve kırılımı dahil)
       final report = await sales.getReport(
         from: DateTime(2026, 12, 23),
         to: DateTime(2026, 12, 24),
       );
       expect(report.saleCount, 2);
-      expect(report.subtotalKurus, 29180);
-      expect(report.finalTotalKurus, 29000);
-      expect(report.totalAdjustmentKurus, -180);
+      expect(report.subtotalKurus, 29472);
+      expect(report.totalVatKurus, 292);
+      expect(report.vatByRate[1], 292);
+      expect(report.netSubtotalKurus, 29180);
+      expect(report.finalTotalKurus, 29140);
+      expect(report.totalAdjustmentKurus, -332);
       expect(report.adjustedSaleCount, 1);
       expect(report.cashTotalKurus, 15000);
-      expect(report.cardTotalKurus, 14000);
+      expect(report.cardTotalKurus, 14140);
 
       final salcaRow = report.byProduct.firstWhere((e) => e.barcode == '2701402');
       expect(salcaRow.totalQuantity, 1512); // 1,512 kg
@@ -137,12 +146,14 @@ void main() {
       barcode: '2701402',
       name: 'Biber Salçası Tatlı',
       sellingPriceKurus: 15000,
+      vatRate: 0,
       isWeighted: true,
     );
     const defter = Product(
       barcode: '8697236135556',
       name: 'Defter',
-      sellingPriceKurus: 153500, // 1.535,00 TL
+      sellingPriceKurus: 153500, // 1.535,00 TL (%0 KDV)
+      vatRate: 0,
     );
     final cart = SaleCart()
       ..addUnitProduct(defter)
@@ -185,5 +196,38 @@ void main() {
     expect(result!.paymentMethod, PaymentMethod.card);
     expect(result!.finalTotalKurus, 150000);
     expect(cart.subtotalKurus, 168500);
+  });
+
+  testWidgets('onay pop-up: tam kat tutarda (50 TL) hızlı indirim butonları ve fiyat düzenleme görünür',
+      (tester) async {
+    const p50 = Product(barcode: '111', name: 'Ürün', sellingPriceKurus: 5000, vatRate: 0);
+    final cart = SaleCart()..addUnitProduct(p50);
+    SaleCheckoutResult? result;
+    await tester.binding.setSurfaceSize(const Size(800, 1400));
+    await tester.pumpWidget(MaterialApp(
+      home: Builder(
+        builder: (context) => Scaffold(
+          body: ElevatedButton(
+            onPressed: () async => result = await showSaleCheckoutDialog(context, cart: cart),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    ));
+
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Fiyat Düzleme / Değiştirme'), findsOneWidget);
+    expect(find.text('-1 ₺'), findsOneWidget);
+    expect(find.text('-5 ₺'), findsOneWidget);
+    expect(find.text('-10 ₺'), findsOneWidget);
+
+    await tester.tap(find.text('-5 ₺'));
+    await tester.pump();
+    await tester.tap(find.textContaining('Onayla (45,00'));
+    await tester.pumpAndSettle();
+
+    expect(result!.finalTotalKurus, 4500);
   });
 }

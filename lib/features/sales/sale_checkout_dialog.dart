@@ -80,13 +80,26 @@ class _SaleCheckoutDialogState extends State<SaleCheckoutDialog> {
     return sorted.take(4).toList();
   }
 
+  /// Liste toplamı zaten tam kat olsa bile (ör. 50,00 ₺, 100,00 ₺) hızlı indirim seçenekleri.
+  List<int> _quickDiscountSteps() {
+    if (_subtotal <= 0) return const [];
+    const candidates = [100, 500, 1000, 5000]; // 1, 5, 10, 50 ₺
+    return [
+      for (final d in candidates)
+        if (_subtotal > d && d * 5 <= _subtotal) d,
+    ].take(3).toList();
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final finalKurus = _parsedFinal;
     final diff = finalKurus == null ? null : finalKurus - _subtotal;
+    final flattenTargets = _flattenTargets();
+    final discountSteps = _quickDiscountSteps();
 
     return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
       title: const Text('Satışı Onayla'),
       content: SingleChildScrollView(
         child: SizedBox(
@@ -107,7 +120,27 @@ class _SaleCheckoutDialogState extends State<SaleCheckoutDialog> {
               const SizedBox(height: 4),
               Row(
                 children: [
-                  const Expanded(child: Text('Liste toplamı')),
+                  const Expanded(child: Text('KDV hariç ara toplam')),
+                  Text(Money.format(widget.cart.netSubtotalKurus, withSymbol: true)),
+                ],
+              ),
+              const SizedBox(height: 2),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      widget.cart.vatBreakdown.isEmpty
+                          ? 'Toplam KDV'
+                          : 'Toplam KDV (${widget.cart.vatBreakdown.entries.map((e) => '%${e.key}: ${Money.format(e.value, withSymbol: true)}').join(', ')})',
+                    ),
+                  ),
+                  Text(Money.format(widget.cart.totalVatKurus, withSymbol: true)),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  const Expanded(child: Text('Liste toplamı (KDV dahil)')),
                   Text(
                     Money.format(_subtotal, withSymbol: true),
                     style: theme.textTheme.titleMedium,
@@ -134,6 +167,8 @@ class _SaleCheckoutDialogState extends State<SaleCheckoutDialog> {
                 onSelectionChanged: (s) => setState(() => _payment = s.first),
               ),
               const SizedBox(height: 14),
+              Text('Fiyat Düzleme / Değiştirme', style: theme.textTheme.labelLarge),
+              const SizedBox(height: 6),
               TextField(
                 controller: _finalPrice,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -143,28 +178,34 @@ class _SaleCheckoutDialogState extends State<SaleCheckoutDialog> {
                 style: theme.textTheme.headlineSmall,
                 decoration: const InputDecoration(
                   labelText: 'Son fiyat (tahsil edilecek)',
+                  prefixIcon: Icon(Icons.edit_outlined),
                   suffixText: '₺',
                   border: OutlineInputBorder(),
                 ),
               ),
               const SizedBox(height: 8),
-              if (_flattenTargets().isNotEmpty || diff != 0)
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final target in _flattenTargets())
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final target in flattenTargets)
+                    ActionChip(
+                      label: Text('${Money.format(target, withSymbol: true)} düzle'),
+                      onPressed: () => _setFinalKurus(target),
+                    ),
+                  if (flattenTargets.isEmpty)
+                    for (final step in discountSteps)
                       ActionChip(
-                        label: Text('${Money.format(target, withSymbol: true)} düzle'),
-                        onPressed: () => _setFinalKurus(target),
+                        label: Text('-${step ~/ 100} ₺'),
+                        onPressed: () => _setFinalKurus((finalKurus ?? _subtotal) - step),
                       ),
-                    if (diff != 0)
-                      ActionChip(
-                        label: const Text('Orijinal'),
-                        onPressed: () => _setFinalKurus(_subtotal),
-                      ),
-                  ],
-                ),
+                  if (diff != 0)
+                    ActionChip(
+                      label: const Text('Orijinal'),
+                      onPressed: () => _setFinalKurus(_subtotal),
+                    ),
+                ],
+              ),
               if (diff != null && diff != 0) ...[
                 const SizedBox(height: 10),
                 Container(

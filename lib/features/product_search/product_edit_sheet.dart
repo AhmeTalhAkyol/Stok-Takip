@@ -42,6 +42,7 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _barcode;
   late final TextEditingController _name;
+  late final TextEditingController _purchasePrice;
   late final TextEditingController _sellPrice;
   late final TextEditingController _packSize;
   late int _vatRate;
@@ -58,6 +59,9 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
     final parsedScale = p == null ? ScaleBarcode.tryParse(initialRaw) : null;
     _barcode = TextEditingController(text: parsedScale?.productKey ?? initialRaw);
     _name = TextEditingController(text: p?.name ?? '');
+    _purchasePrice = TextEditingController(
+      text: p != null && p.purchasePriceKurus > 0 ? Money.format(p.purchasePriceKurus) : '',
+    );
     _sellPrice = TextEditingController(
       text: p != null && p.sellingPriceKurus > 0 ? Money.format(p.sellingPriceKurus) : '',
     );
@@ -65,12 +69,17 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
     _vatRate = p?.vatRate ?? 1;
     _isWeighted = p?.isWeighted ?? (parsedScale != null);
     _isActive = p?.isActive ?? true;
+    _purchasePrice.addListener(_onPriceChanged);
+    _sellPrice.addListener(_onPriceChanged);
   }
+
+  void _onPriceChanged() => setState(() {});
 
   @override
   void dispose() {
     _barcode.dispose();
     _name.dispose();
+    _purchasePrice.dispose();
     _sellPrice.dispose();
     _packSize.dispose();
     super.dispose();
@@ -80,6 +89,8 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
     if (!_formKey.currentState!.validate()) return;
     final packText = _packSize.text.trim();
     final pack = packText.isEmpty ? null : int.tryParse(packText);
+    final purchaseText = _purchasePrice.text.trim();
+    final purchaseKurus = purchaseText.isEmpty ? 0 : Money.parseToKurus(purchaseText)!;
     final sellText = _sellPrice.text.trim();
     final sellKurus = sellText.isEmpty ? 0 : Money.parseToKurus(sellText)!;
     final rawBarcode = _isEdit ? widget.product!.barcode : _barcode.text.trim();
@@ -91,6 +102,7 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
         barcode: scale?.productKey ?? rawBarcode,
         name: _name.text.trim(),
         sellingPriceKurus: sellKurus,
+        purchasePriceKurus: purchaseKurus,
         currentStock: widget.product?.currentStock ?? 0,
         packSize: pack,
         vatRate: _vatRate,
@@ -173,12 +185,14 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
                     children: [
                       Expanded(
                         child: TextFormField(
-                          controller: _sellPrice,
+                          controller: _purchasePrice,
                           keyboardType: const TextInputType.numberWithOptions(decimal: true),
                           inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
                           textInputAction: TextInputAction.next,
                           decoration: InputDecoration(
-                            labelText: _isWeighted ? 'Satış fiyatı (₺/kg)' : 'Satış fiyatı',
+                            labelText: _isWeighted
+                                ? 'Alış fiyatı (KDV hariç/kg)'
+                                : 'Alış fiyatı (KDV hariç)',
                             suffixText: _isWeighted ? '₺/kg' : '₺',
                             border: const OutlineInputBorder(),
                           ),
@@ -192,27 +206,46 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: TextFormField(
-                          controller: _packSize,
-                          keyboardType: TextInputType.number,
-                          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                          textInputAction: TextInputAction.done,
-                          onFieldSubmitted: (_) => _submit(),
-                          decoration: const InputDecoration(
-                            labelText: 'Koli içi (ops.)',
-                            border: OutlineInputBorder(),
+                          controller: _sellPrice,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+                          textInputAction: TextInputAction.next,
+                          decoration: InputDecoration(
+                            labelText: _isWeighted
+                                ? 'Satış fiyatı (KDV hariç/kg)'
+                                : 'Satış fiyatı (KDV hariç)',
+                            suffixText: _isWeighted ? '₺/kg' : '₺',
+                            border: const OutlineInputBorder(),
                           ),
-                          validator: (v) {
-                            if (v == null || v.trim().isEmpty) return null;
-                            final n = int.tryParse(v.trim());
-                            if (n == null || n <= 0) return 'Geçersiz sayı';
-                            return null;
-                          },
+                          validator: (v) => (v != null &&
+                                  v.trim().isNotEmpty &&
+                                  Money.parseToKurus(v) == null)
+                              ? 'Geçersiz tutar'
+                              : null,
                         ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 10),
-                  Text('Geliş KDV oranı (varsayılan %1)', style: theme.textTheme.labelLarge),
+                  TextFormField(
+                    controller: _packSize,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    textInputAction: TextInputAction.done,
+                    onFieldSubmitted: (_) => _submit(),
+                    decoration: const InputDecoration(
+                      labelText: 'Koli içi (ops.)',
+                      border: OutlineInputBorder(),
+                    ),
+                    validator: (v) {
+                      if (v == null || v.trim().isEmpty) return null;
+                      final n = int.tryParse(v.trim());
+                      if (n == null || n <= 0) return 'Geçersiz sayı';
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  Text('KDV oranı (fiyatlar KDV hariç girilir)', style: theme.textTheme.labelLarge),
                   const SizedBox(height: 6),
                   SegmentedButton<int>(
                     segments: const [
@@ -223,6 +256,7 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
                     selected: {_vatRate},
                     onSelectionChanged: (s) => setState(() => _vatRate = s.first),
                   ),
+                  ..._buildVatPreview(theme),
                   const SizedBox(height: 8),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
@@ -267,5 +301,45 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
         ),
       ),
     );
+  }
+
+  List<Widget> _buildVatPreview(ThemeData theme) {
+    final purchaseNet = Money.parseToKurus(_purchasePrice.text);
+    final sellNet = Money.parseToKurus(_sellPrice.text);
+    final lines = <String>[];
+    final unitSuffix = _isWeighted ? '/kg' : '';
+    if (purchaseNet != null && purchaseNet > 0) {
+      final vat = Money.vatFromNet(purchaseNet, _vatRate);
+      final gross = purchaseNet + vat;
+      lines.add(
+        'Alış KDV dahil (+%$_vatRate): ${Money.format(gross, withSymbol: true)}$unitSuffix '
+        '(KDV: ${Money.format(vat, withSymbol: true)})',
+      );
+    }
+    if (sellNet != null && sellNet > 0) {
+      final vat = Money.vatFromNet(sellNet, _vatRate);
+      final gross = sellNet + vat;
+      lines.add(
+        'Satış KDV dahil (+%$_vatRate): ${Money.format(gross, withSymbol: true)}$unitSuffix '
+        '(KDV: ${Money.format(vat, withSymbol: true)})',
+      );
+    }
+    if (lines.isEmpty) return const [];
+    return [
+      const SizedBox(height: 8),
+      Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final line in lines) Text(line, style: theme.textTheme.bodySmall),
+          ],
+        ),
+      ),
+    ];
   }
 }

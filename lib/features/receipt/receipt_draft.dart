@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/money.dart';
 import '../../core/scale_barcode.dart';
 import '../../domain/models.dart';
 
@@ -12,17 +13,22 @@ class DraftLine {
     required this.quantity,
     required this.unitPriceKurus,
     this.isWeighted = false,
+    this.vatRate = 1,
   });
 
   final String barcode;
   final String productName;
   int quantity; // adetli: adet, kiloluk: gram
-  int unitPriceKurus; // adetli: ₺/adet, kiloluk: ₺/kg (kuruş)
+  int unitPriceKurus; // KDV DAHİL: adetli ₺/adet, kiloluk ₺/kg (kuruş)
   final bool isWeighted;
+  int vatRate;
 
   int get lineTotalKurus => isWeighted
       ? ScaleBarcode.lineTotalKurus(quantity, unitPriceKurus)
       : quantity * unitPriceKurus;
+
+  int get vatKurus => Money.vatFromGross(lineTotalKurus, vatRate);
+  int get netLineTotalKurus => lineTotalKurus - vatKurus;
 
   Map<String, Object?> toJson() => {
         'barcode': barcode,
@@ -30,6 +36,7 @@ class DraftLine {
         'quantity': quantity,
         'unitPriceKurus': unitPriceKurus,
         'isWeighted': isWeighted,
+        'vatRate': vatRate,
       };
 
   factory DraftLine.fromJson(Map<String, dynamic> j) => DraftLine(
@@ -38,6 +45,7 @@ class DraftLine {
         quantity: j['quantity'] as int,
         unitPriceKurus: j['unitPriceKurus'] as int,
         isWeighted: (j['isWeighted'] as bool?) ?? false,
+        vatRate: (j['vatRate'] as int?) ?? 1,
       );
 }
 
@@ -89,6 +97,7 @@ class ReceiptDraft extends ChangeNotifier {
           barcode: l.barcode,
           quantity: l.quantity,
           unitPurchasePriceKurus: l.unitPriceKurus,
+          vatRate: l.vatRate,
         ),
     ];
     return (receipt, entries);
@@ -104,7 +113,19 @@ class ReceiptDraft extends ChangeNotifier {
 
   bool get isEmpty => _lines.isEmpty;
   int get totalKurus => _lines.fold(0, (sum, l) => sum + l.lineTotalKurus);
+  int get totalVatKurus => _lines.fold(0, (sum, l) => sum + l.vatKurus);
+  int get netTotalKurus => totalKurus - totalVatKurus;
   int get totalQuantity => _lines.fold(0, (sum, l) => sum + l.quantity);
+
+  Map<int, int> get vatBreakdown {
+    final map = <int, int>{};
+    for (final l in _lines) {
+      if (l.vatKurus > 0) {
+        map[l.vatRate] = (map[l.vatRate] ?? 0) + l.vatKurus;
+      }
+    }
+    return map;
+  }
 
   DraftLine? lineFor(String barcode) {
     for (final l in _lines) {
@@ -121,18 +142,20 @@ class ReceiptDraft extends ChangeNotifier {
     } else {
       existing
         ..quantity = line.quantity
-        ..unitPriceKurus = line.unitPriceKurus;
+        ..unitPriceKurus = line.unitPriceKurus
+        ..vatRate = line.vatRate;
     }
     notifyListeners();
   }
 
-  /// "Üstüne ekle": mevcut adede ekler, birim fiyatı günceller.
-  void addToLine(String barcode, int extraQuantity, int unitPriceKurus) {
+  /// "Üstüne ekle": mevcut adede ekler, birim fiyatı ve KDV oranını günceller.
+  void addToLine(String barcode, int extraQuantity, int unitPriceKurus, {int? vatRate}) {
     final existing = lineFor(barcode);
     if (existing == null) return;
     existing
       ..quantity += extraQuantity
       ..unitPriceKurus = unitPriceKurus;
+    if (vatRate != null) existing.vatRate = vatRate;
     notifyListeners();
   }
 

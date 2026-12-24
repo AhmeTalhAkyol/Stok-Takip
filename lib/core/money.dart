@@ -74,5 +74,24 @@ class Money {
     if (vatRate <= 0) return netKurus;
     return (netKurus * (100 + vatRate) + 50) ~/ 100;
   }
+
+  /// KDV hariç tutardan KDV tutarını hesaplar (tam sayı, yarım kuruş yukarı yuvarlanır).
+  static int vatFromNet(int netKurus, int vatRate) {
+    if (vatRate <= 0) return 0;
+    return (netKurus * vatRate + 50) ~/ 100;
+  }
+
+  /// KDV dahil tutarın içindeki KDV tutarını ayırır (tam sayı, yarım kuruş yukarı yuvarlanır).
+  static int vatFromGross(int grossKurus, int vatRate) {
+    if (vatRate <= 0) return 0;
+    final net = netFromGross(grossKurus, vatRate);
+    return grossKurus - net;
+  }
+
+  /// KDV dahil tutardan KDV hariç (net) tutarı hesaplar.
+  static int netFromGross(int grossKurus, int vatRate) {
+    if (vatRate <= 0) return grossKurus;
+    return (grossKurus * 100 + (100 + vatRate) ~/ 2) ~/ (100 + vatRate);
+  }
 }
 

@@ -74,17 +74,23 @@ void main() {
       return result;
     }
 
-    testWidgets('yeni ürün baştaki sıfırlarla oluşturulur', (tester) async {
+    testWidgets('yeni ürün baştaki sıfırlarla, alış fiyatı ve KDV oranıyla oluşturulur', (tester) async {
       final p = await open(tester, interact: () async {
         await tester.enterText(find.widgetWithText(TextFormField, 'Barkod *'), '0098765');
         await tester.enterText(find.widgetWithText(TextFormField, 'Ürün adı *'), 'Çay 500g');
-        await tester.enterText(find.widgetWithText(TextFormField, 'Satış fiyatı'), '125,50');
+        await tester.enterText(find.widgetWithText(TextFormField, 'Alış fiyatı (KDV hariç)'), '100');
+        await tester.enterText(find.widgetWithText(TextFormField, 'Satış fiyatı (KDV hariç)'), '125,50');
         await tester.enterText(find.widgetWithText(TextFormField, 'Koli içi (ops.)'), '12');
+        await tester.tap(find.text('%20 (Kozmetik)'));
+        await tester.pump();
+        expect(find.textContaining('Alış KDV dahil (+%20): 120,00 ₺'), findsOneWidget);
         await tester.tap(find.text('Ürünü kaydet'));
       });
       expect(p!.barcode, '0098765');
       expect(p.name, 'Çay 500g');
+      expect(p.purchasePriceKurus, 10000);
       expect(p.sellingPriceKurus, 12550);
+      expect(p.vatRate, 20);
       expect(p.packSize, 12);
       expect(p.isActive, true);
     });
@@ -98,7 +104,7 @@ void main() {
       );
       final p = await open(tester, product: existing, interact: () async {
         expect(find.text('Barkod: 0001  •  Mevcut stok: 8 ad.'), findsOneWidget);
-        await tester.enterText(find.widgetWithText(TextFormField, 'Satış fiyatı'), '34,90');
+        await tester.enterText(find.widgetWithText(TextFormField, 'Satış fiyatı (KDV hariç)'), '34,90');
         await tester.tap(find.text('Aktif ürün'));
         await tester.pump();
         await tester.tap(find.text('Değişiklikleri kaydet'));

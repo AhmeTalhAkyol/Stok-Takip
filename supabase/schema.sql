@@ -5,6 +5,7 @@ create table if not exists public.products (
   barcode text primary key,
   name text not null,
   selling_price_kurus integer not null default 0 check (selling_price_kurus >= 0),
+  purchase_price_kurus integer not null default 0 check (purchase_price_kurus >= 0),
   current_stock integer not null default 0,
   pack_size integer check (pack_size is null or pack_size > 0),
   vat_rate integer not null default 1 check (vat_rate in (0, 1, 20)),
@@ -27,7 +28,8 @@ create table if not exists public.stock_entries (
   receipt_id uuid not null references public.receipts(id) on delete cascade,
   barcode text not null references public.products(barcode),
   quantity integer not null check (quantity > 0),
-  unit_purchase_price_kurus integer not null check (unit_purchase_price_kurus >= 0)
+  unit_purchase_price_kurus integer not null check (unit_purchase_price_kurus >= 0),
+  vat_rate integer not null default 1 check (vat_rate in (0, 1, 20))
 );
 
 create index if not exists idx_stock_entries_barcode on public.stock_entries(barcode);
@@ -85,7 +87,9 @@ create table if not exists public.sale_items (
   quantity integer not null check (quantity > 0),
   is_weighted boolean not null default false,
   unit_price_kurus integer not null check (unit_price_kurus >= 0),
-  line_total_kurus integer not null check (line_total_kurus >= 0)
+  line_total_kurus integer not null check (line_total_kurus >= 0),
+  vat_rate integer not null default 1 check (vat_rate in (0, 1, 20)),
+  vat_kurus integer not null default 0 check (vat_kurus >= 0)
 );
 
 create index if not exists idx_sales_date on public.sales(sale_date desc);
@@ -126,6 +130,12 @@ alter table public.receipts disable row level security;
 alter table public.stock_entries disable row level security;
 alter table public.sales disable row level security;
 alter table public.sale_items disable row level security;
+
+-- Mevcut kurulumları güvenle güncellemek için (yeni sütunlar):
+alter table public.products add column if not exists purchase_price_kurus integer not null default 0 check (purchase_price_kurus >= 0);
+alter table public.stock_entries add column if not exists vat_rate integer not null default 1 check (vat_rate in (0, 1, 20));
+alter table public.sale_items add column if not exists vat_rate integer not null default 1 check (vat_rate in (0, 1, 20));
+alter table public.sale_items add column if not exists vat_kurus integer not null default 0 check (vat_kurus >= 0);
 
 -- Veritabanını yanlışlıkla veya API üzerinden silinmekten koru:
 -- İstemci (anon/authenticated) ekleme, güncelleme ve okuma yapabilir; DELETE/TRUNCATE yasaktır.

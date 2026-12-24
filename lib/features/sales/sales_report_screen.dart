@@ -263,7 +263,22 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
                                 _row('Kredi Kartı', Money.format(s.cardTotalKurus, withSymbol: true)),
                                 const Divider(height: 20),
                                 _row(
-                                  'Liste toplamı',
+                                  'KDV hariç liste toplamı',
+                                  Money.format(s.netSubtotalKurus, withSymbol: true),
+                                ),
+                                _row(
+                                  'Toplam KDV',
+                                  Money.format(s.totalVatKurus, withSymbol: true),
+                                  bold: true,
+                                ),
+                                for (final entry in (s.vatByRate.entries.toList()
+                                  ..sort((a, b) => a.key.compareTo(b.key))))
+                                  _row(
+                                    '  • %${entry.key} KDV',
+                                    Money.format(entry.value, withSymbol: true),
+                                  ),
+                                _row(
+                                  'KDV dahil liste toplamı',
                                   Money.format(s.subtotalKurus, withSymbol: true),
                                 ),
                                 _row(

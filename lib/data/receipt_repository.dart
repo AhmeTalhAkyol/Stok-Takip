@@ -82,6 +82,7 @@ class ReceiptRepository {
         e.barcode,
         e.quantity,
         e.unit_purchase_price_kurus,
+        e.vat_rate,
         p.name AS product_name,
         p.is_weighted AS is_weighted
       FROM stock_entries e

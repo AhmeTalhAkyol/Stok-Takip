@@ -91,7 +91,7 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
   final _priceFocus = FocusNode();
 
   PriceMode _priceMode = PriceMode.unit;
-  VatInputMode _vatMode = VatInputMode.included;
+  VatInputMode _vatMode = VatInputMode.excluded;
   late int _vatRate;
   late bool _isWeighted;
   MergeMode _mergeMode = MergeMode.addOnTop;
@@ -101,7 +101,7 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
   @override
   void initState() {
     super.initState();
-    _vatRate = widget.product?.vatRate ?? 1;
+    _vatRate = widget.existingLine?.vatRate ?? widget.product?.vatRate ?? 1;
     _isWeighted = widget.product?.isWeighted ?? (widget.initialWeightGrams != null);
     // Terazi barkodu okutulduysa etiketteki gramajı kg olarak otomatik doldur.
     if (widget.initialWeightGrams != null && widget.initialWeightGrams! > 0) {
@@ -111,9 +111,15 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
         withUnit: false,
       );
     }
-    // Fiyatı taslaktaki satırdan veya son alıştan önceden doldur (KDV dahil kayıtlıdır).
-    final unit = widget.existingLine?.unitPriceKurus ?? widget.lastPurchase?.unitPriceKurus;
-    if (unit != null) _price.text = Money.format(unit);
+    // Fiyatı taslaktaki satırdan, son alıştan veya ürünün kayıtlı KDV hariç alış fiyatından doldur.
+    final grossPrev = widget.existingLine?.unitPriceKurus ?? widget.lastPurchase?.unitPriceKurus;
+    if (grossPrev != null) {
+      _vatMode = VatInputMode.included;
+      _price.text = Money.format(grossPrev);
+    } else if (widget.product != null && widget.product!.purchasePriceKurus > 0) {
+      _vatMode = VatInputMode.excluded;
+      _price.text = Money.format(widget.product!.purchasePriceKurus);
+    }
     _qty.addListener(_refresh);
     _price.addListener(_refresh);
     _packSize.addListener(_refresh);
@@ -222,6 +228,7 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
                 barcode: widget.barcode,
                 name: name,
                 sellingPriceKurus: Money.parseToKurus(_sellPrice.text) ?? 0,
+                purchasePriceKurus: Money.netFromGross(unit, _vatRate),
                 packSize: _packSizeValue,
                 vatRate: _vatRate,
                 isWeighted: _isWeighted,
@@ -507,7 +514,7 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
                 decoration: InputDecoration(
-                  labelText: _isWeighted ? 'Satış fiyatı (₺/kg)' : 'Satış fiyatı',
+                  labelText: _isWeighted ? 'Satış fiyatı (KDV hariç/kg)' : 'Satış fiyatı (KDV hariç)',
                   suffixText: _isWeighted ? '₺/kg' : '₺',
                   border: const OutlineInputBorder(),
                 ),

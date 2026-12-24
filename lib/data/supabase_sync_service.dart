@@ -280,6 +280,7 @@ class SupabaseSyncService extends ChangeNotifier {
             'barcode': p['barcode'],
             'name': p['name'],
             'selling_price_kurus': p['selling_price_kurus'],
+            'purchase_price_kurus': (p['purchase_price_kurus'] as int?) ?? 0,
             'pack_size': (p['pack_size'] as int?) != null && (p['pack_size'] as int) > 0
                 ? p['pack_size']
                 : null,
@@ -352,6 +353,8 @@ class SupabaseSyncService extends ChangeNotifier {
             'is_weighted': ((si['is_weighted'] as int?) ?? 0) == 1,
             'unit_price_kurus': si['unit_price_kurus'],
             'line_total_kurus': si['line_total_kurus'],
+            'vat_rate': (si['vat_rate'] as int?) ?? 1,
+            'vat_kurus': (si['vat_kurus'] as int?) ?? 0,
           },
       ];
       await _postRows(
@@ -395,7 +398,7 @@ class SupabaseSyncService extends ChangeNotifier {
   Future<(int, int, int, int)> _pull(SupabaseConfig config) async {
     final products = await _fetchTable(
       config,
-      'products?select=barcode,name,selling_price_kurus,current_stock,pack_size,vat_rate,is_weighted,is_active&order=barcode.asc',
+      'products?select=barcode,name,selling_price_kurus,purchase_price_kurus,current_stock,pack_size,vat_rate,is_weighted,is_active&order=barcode.asc',
     );
     final receipts = await _fetchTable(
       config,
@@ -403,7 +406,7 @@ class SupabaseSyncService extends ChangeNotifier {
     );
     final entries = await _fetchTable(
       config,
-      'stock_entries?select=id,receipt_id,barcode,quantity,unit_purchase_price_kurus&order=id.asc',
+      'stock_entries?select=id,receipt_id,barcode,quantity,unit_purchase_price_kurus,vat_rate&order=id.asc',
     );
     final sales = await _fetchTableOptional(
       config,
@@ -411,7 +414,7 @@ class SupabaseSyncService extends ChangeNotifier {
     );
     final saleItems = await _fetchTableOptional(
       config,
-      'sale_items?select=id,sale_id,barcode,quantity,is_weighted,unit_price_kurus,line_total_kurus&order=id.asc',
+      'sale_items?select=id,sale_id,barcode,quantity,is_weighted,unit_price_kurus,line_total_kurus,vat_rate,vat_kurus&order=id.asc',
     );
 
     await _appDb.db.transaction((txn) async {
@@ -428,6 +431,7 @@ class SupabaseSyncService extends ChangeNotifier {
             'barcode': p['barcode'] as String,
             'name': p['name'] as String,
             'selling_price_kurus': (p['selling_price_kurus'] as num).toInt(),
+            'purchase_price_kurus': (p['purchase_price_kurus'] as num?)?.toInt() ?? 0,
             'current_stock': (p['current_stock'] as num).toInt(),
             'pack_size': (p['pack_size'] as num?)?.toInt(),
             'vat_rate': (p['vat_rate'] as num?)?.toInt() ?? 1,
@@ -461,6 +465,7 @@ class SupabaseSyncService extends ChangeNotifier {
             'barcode': e['barcode'] as String,
             'quantity': (e['quantity'] as num).toInt(),
             'unit_purchase_price_kurus': (e['unit_purchase_price_kurus'] as num).toInt(),
+            'vat_rate': (e['vat_rate'] as num?)?.toInt() ?? 1,
           },
           conflictAlgorithm: ConflictAlgorithm.ignore,
         );
@@ -495,6 +500,8 @@ class SupabaseSyncService extends ChangeNotifier {
             'is_weighted': isWeightedInt,
             'unit_price_kurus': (si['unit_price_kurus'] as num).toInt(),
             'line_total_kurus': (si['line_total_kurus'] as num).toInt(),
+            'vat_rate': (si['vat_rate'] as num?)?.toInt() ?? 1,
+            'vat_kurus': (si['vat_kurus'] as num?)?.toInt() ?? 0,
           },
           conflictAlgorithm: ConflictAlgorithm.ignore,
         );

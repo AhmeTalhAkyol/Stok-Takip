@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../../core/barcode_scanner_view.dart';
 import '../../core/money.dart';
 import '../../core/scale_barcode.dart';
+import '../../core/scan_beep.dart';
 import '../../data/draft_store.dart';
 import '../../data/product_repository.dart';
 import '../../data/receipt_repository.dart';
@@ -71,9 +72,10 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
     if (_busy) return;
     // Kamera devam ettiğinde aynı ürün hâlâ kadrajdaysa hemen tekrar tetiklenmesin.
     if (code == _lastCode &&
-        DateTime.now().difference(_resumedAt) < const Duration(milliseconds: 1500)) {
+        DateTime.now().difference(_resumedAt) < const Duration(milliseconds: 3500)) {
       return;
     }
+    ScanBeep.play();
     _handleBarcode(code, fromCamera: true);
   }
 
@@ -150,7 +152,12 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
       ));
     }
     if (result.mergeMode == MergeMode.addOnTop && draft.lineFor(lookupBarcode) != null) {
-      draft.addToLine(lookupBarcode, result.quantity, result.unitPriceKurus);
+      draft.addToLine(
+        lookupBarcode,
+        result.quantity,
+        result.unitPriceKurus,
+        vatRate: result.vatRate,
+      );
     } else {
       draft.putLine(DraftLine(
         barcode: lookupBarcode,
@@ -158,6 +165,7 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
         quantity: result.quantity,
         unitPriceKurus: result.unitPriceKurus,
         isWeighted: result.isWeighted,
+        vatRate: result.vatRate,
       ));
     }
   }
@@ -330,7 +338,8 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
                             subtitle: Text(
                               '${l.barcode}  •  '
                               '${ScaleBarcode.formatQuantity(l.quantity, isWeighted: l.isWeighted)} × '
-                              '${Money.format(l.unitPriceKurus)}${l.isWeighted ? ' ₺/kg' : ''}',
+                              '${Money.format(l.unitPriceKurus)}${l.isWeighted ? ' ₺/kg' : ''}'
+                              '${l.vatRate > 0 ? '  •  KDV %${l.vatRate} (${Money.format(l.vatKurus, withSymbol: true)})' : ''}',
                             ),
                             trailing: Text(Money.format(l.lineTotalKurus, withSymbol: true),
                                 style: theme.textTheme.titleSmall),
@@ -351,8 +360,11 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('${lines.length} kalem • ${draft.totalQuantity} adet',
-                                style: theme.textTheme.labelMedium),
+                            Text(
+                              '${lines.length} kalem • KDV hariç: ${Money.format(draft.netTotalKurus, withSymbol: true)} • '
+                              'KDV: ${Money.format(draft.totalVatKurus, withSymbol: true)}',
+                              style: theme.textTheme.labelMedium,
+                            ),
                             Text('Toplam: ${Money.format(draft.totalKurus, withSymbol: true)}',
                                 style: theme.textTheme.titleLarge),
                           ],

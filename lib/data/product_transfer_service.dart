@@ -17,12 +17,14 @@ class ProductImportPlan {
   const ProductImportPlan({
     required this.products,
     required this.errors,
+    this.hasPurchasePriceColumn = false,
     this.hasVatColumn = false,
     this.hasWeightedColumn = false,
   });
 
   final List<Product> products;
   final List<String> errors;
+  final bool hasPurchasePriceColumn;
   final bool hasVatColumn;
   final bool hasWeightedColumn;
 }
@@ -128,6 +130,7 @@ class ProductTransferService {
 
     final barcodeIdx = colOf(['barkod', 'barcode', 'ean', 'urun kodu', 'kod', 'code']);
     final nameIdx = colOf(['urun adi', 'urun', 'name', 'isim', 'ad', 'aciklama']);
+    final purchaseIdx = colOf(['alis fiyati', 'purchase price', 'alis', 'maliyet']);
     final priceIdx = colOf(['satis fiyati', 'selling price', 'satis', 'fiyat', 'price']);
     final vatIdx = colOf(['kdv orani', 'kdv', 'vat rate', 'vat']);
     final stockIdx = colOf(['mevcut stok', 'current stock', 'stok', 'stock', 'adet']);
@@ -144,6 +147,7 @@ class ProductTransferService {
     }
 
     final priceIsKurus = priceIdx != -1 && header[priceIdx].contains('kurus');
+    final purchaseIsKurus = purchaseIdx != -1 && header[purchaseIdx].contains('kurus');
     final byBarcode = <String, Product>{};
     final errors = <String>[];
 
@@ -164,6 +168,19 @@ class ProductTransferService {
       if (name.isEmpty) {
         errors.add('Satır $lineNo ($barcode): Ürün adı boş.');
         continue;
+      }
+
+      var purchaseKurus = 0;
+      final purchaseRaw = cell(row, purchaseIdx);
+      if (purchaseRaw.isNotEmpty) {
+        final parsed = purchaseIsKurus
+            ? int.tryParse(purchaseRaw)
+            : Money.parseToKurus(purchaseRaw.replaceAll('₺', '').replaceAll('TL', ''));
+        if (parsed == null || parsed < 0) {
+          errors.add('Satır $lineNo ($barcode): Geçersiz alış fiyatı "$purchaseRaw".');
+          continue;
+        }
+        purchaseKurus = parsed;
       }
 
       var sellingKurus = 0;
@@ -230,6 +247,7 @@ class ProductTransferService {
         barcode: barcode,
         name: name,
         sellingPriceKurus: sellingKurus,
+        purchasePriceKurus: purchaseKurus,
         currentStock: stock,
         packSize: packSize,
         vatRate: vatRate,
@@ -240,6 +258,7 @@ class ProductTransferService {
     return ProductImportPlan(
       products: byBarcode.values.toList(),
       errors: errors,
+      hasPurchasePriceColumn: purchaseIdx != -1,
       hasVatColumn: vatIdx != -1,
       hasWeightedColumn: weightedIdx != -1,
     );
@@ -320,6 +339,7 @@ class ProductTransferService {
           final updates = <String, Object?>{
             'name': p.name,
             'selling_price_kurus': p.sellingPriceKurus,
+            if (plan.hasPurchasePriceColumn) 'purchase_price_kurus': p.purchasePriceKurus,
             'pack_size': p.packSize,
             'is_active': 1,
             if (plan.hasVatColumn) 'vat_rate': p.vatRate,
@@ -341,22 +361,23 @@ class ProductTransferService {
 
   /// Örnek içe aktarma CSV şablonu.
   Uint8List sampleCsvBytes() => CsvCodec.encodeBytes(const [
-        ['barkod', 'urun_adi', 'satis_fiyati', 'kdv_orani', 'mevcut_stok', 'koli_ici', 'kiloluk'],
-        ['0012345', 'Örnek Şeker 1 kg', '45,90', '1', '10', '12', '0'],
-        ['8690000000012', 'Örnek Şampuan 500ml', '129,50', '20', '24', '12', '0'],
-        ['2701402', 'Örnek Biber Salçası', '150,00', '1', '5000', '', '1'],
+        ['barkod', 'urun_adi', 'satis_fiyati', 'alis_fiyati', 'kdv_orani', 'mevcut_stok', 'koli_ici', 'kiloluk'],
+        ['0012345', 'Örnek Şeker 1 kg', '45,00', '38,00', '1', '10', '12', '0'],
+        ['8690000000012', 'Örnek Şampuan 500ml', '100,00', '75,00', '20', '24', '12', '0'],
+        ['2701402', 'Örnek Biber Salçası', '150,00', '120,00', '1', '5000', '', '1'],
       ]);
 
   /// Tüm ürünleri CSV olarak dışa aktarır.
   Future<Uint8List> exportProductsCsvBytes() async {
     final rows = await _appDb.db.query('products', orderBy: 'name COLLATE NOCASE');
     final table = <List<String>>[
-      ['barkod', 'urun_adi', 'satis_fiyati', 'kdv_orani', 'mevcut_stok', 'koli_ici', 'kiloluk', 'aktif'],
+      ['barkod', 'urun_adi', 'satis_fiyati', 'alis_fiyati', 'kdv_orani', 'mevcut_stok', 'koli_ici', 'kiloluk', 'aktif'],
       for (final m in rows)
         [
           m['barcode'] as String,
           m['name'] as String,
           Money.format(m['selling_price_kurus'] as int),
+          Money.format((m['purchase_price_kurus'] as int?) ?? 0),
           '${(m['vat_rate'] as int?) ?? 1}',
           '${m['current_stock']}',
           m['pack_size']?.toString() ?? '',
