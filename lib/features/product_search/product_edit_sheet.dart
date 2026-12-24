@@ -48,6 +48,7 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
   late int _vatRate;
   late bool _isWeighted;
   late bool _isActive;
+  bool _sellPriceIncludesVat = false;
 
   bool get _isEdit => widget.product != null;
 
@@ -75,6 +76,20 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
 
   void _onPriceChanged() => setState(() {});
 
+  void _toggleSellVatMode(bool includesVat) {
+    if (_sellPriceIncludesVat == includesVat) return;
+    final current = Money.parseToKurus(_sellPrice.text);
+    setState(() {
+      _sellPriceIncludesVat = includesVat;
+      if (current != null && current > 0) {
+        final converted = includesVat
+            ? Money.addVat(current, _vatRate)
+            : Money.netFromGross(current, _vatRate);
+        _sellPrice.text = Money.format(converted);
+      }
+    });
+  }
+
   @override
   void dispose() {
     _barcode.dispose();
@@ -92,7 +107,10 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
     final purchaseText = _purchasePrice.text.trim();
     final purchaseKurus = purchaseText.isEmpty ? 0 : Money.parseToKurus(purchaseText)!;
     final sellText = _sellPrice.text.trim();
-    final sellKurus = sellText.isEmpty ? 0 : Money.parseToKurus(sellText)!;
+    final enteredSellKurus = sellText.isEmpty ? 0 : Money.parseToKurus(sellText)!;
+    final sellKurus = _sellPriceIncludesVat
+        ? Money.netFromGross(enteredSellKurus, _vatRate)
+        : enteredSellKurus;
     final rawBarcode = _isEdit ? widget.product!.barcode : _barcode.text.trim();
     // Yeni üründe 13 haneli terazi etiketi girildiyse 7 haneli ürün anahtarını sakla.
     final scale = _isEdit ? null : ScaleBarcode.tryParse(rawBarcode);
@@ -211,9 +229,13 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
                           inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
                           textInputAction: TextInputAction.next,
                           decoration: InputDecoration(
-                            labelText: _isWeighted
-                                ? 'Satış fiyatı (KDV hariç/kg)'
-                                : 'Satış fiyatı (KDV hariç)',
+                            labelText: _sellPriceIncludesVat
+                                ? (_isWeighted
+                                    ? 'Satış fiyatı (KDV dahil/kg)'
+                                    : 'Satış fiyatı (KDV dahil)')
+                                : (_isWeighted
+                                    ? 'Satış fiyatı (KDV hariç/kg)'
+                                    : 'Satış fiyatı (KDV hariç)'),
                             suffixText: _isWeighted ? '₺/kg' : '₺',
                             border: const OutlineInputBorder(),
                           ),
@@ -245,7 +267,16 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
                     },
                   ),
                   const SizedBox(height: 10),
-                  Text('KDV oranı (fiyatlar KDV hariç girilir)', style: theme.textTheme.labelLarge),
+                  SegmentedButton<bool>(
+                    segments: const [
+                      ButtonSegment(value: false, label: Text('Satış KDV hariç')),
+                      ButtonSegment(value: true, label: Text('Satış KDV dahil')),
+                    ],
+                    selected: {_sellPriceIncludesVat},
+                    onSelectionChanged: (s) => _toggleSellVatMode(s.first),
+                  ),
+                  const SizedBox(height: 10),
+                  Text('KDV oranı', style: theme.textTheme.labelLarge),
                   const SizedBox(height: 6),
                   SegmentedButton<int>(
                     segments: const [
@@ -306,7 +337,7 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
 
   List<Widget> _buildVatPreview(ThemeData theme) {
     final purchaseNet = Money.parseToKurus(_purchasePrice.text);
-    final sellNet = Money.parseToKurus(_sellPrice.text);
+    final sellEntered = Money.parseToKurus(_sellPrice.text);
     final lines = <String>[];
     final unitSuffix = _isWeighted ? '/kg' : '';
     if (purchaseNet != null && purchaseNet > 0) {
@@ -317,13 +348,22 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
         '(KDV: ${Money.format(vat, withSymbol: true)})',
       );
     }
-    if (sellNet != null && sellNet > 0) {
-      final vat = Money.vatFromNet(sellNet, _vatRate);
-      final gross = sellNet + vat;
-      lines.add(
-        'Satış KDV dahil (+%$_vatRate): ${Money.format(gross, withSymbol: true)}$unitSuffix '
-        '(KDV: ${Money.format(vat, withSymbol: true)})',
-      );
+    if (sellEntered != null && sellEntered > 0) {
+      if (_sellPriceIncludesVat) {
+        final net = Money.netFromGross(sellEntered, _vatRate);
+        final vat = sellEntered - net;
+        lines.add(
+          'Satış KDV hariç: ${Money.format(net, withSymbol: true)}$unitSuffix  •  '
+          'KDV (+%$_vatRate): ${Money.format(vat, withSymbol: true)}',
+        );
+      } else {
+        final vat = Money.vatFromNet(sellEntered, _vatRate);
+        final gross = sellEntered + vat;
+        lines.add(
+          'Satış KDV dahil (+%$_vatRate): ${Money.format(gross, withSymbol: true)}$unitSuffix '
+          '(KDV: ${Money.format(vat, withSymbol: true)})',
+        );
+      }
     }
     if (lines.isEmpty) return const [];
     return [

@@ -114,5 +114,28 @@ void main() {
       expect(p.currentStock, 8);
       expect(p.isActive, false);
     });
+
+    testWidgets('KDV dahil satış fiyatı (300 TL, %1 KDV) KDV hariç olarak otomatik hesaplanır',
+        (tester) async {
+      const existing = Product(
+        barcode: '0001',
+        name: 'Süt 1L',
+        sellingPriceKurus: 0,
+        vatRate: 1,
+      );
+      final p = await open(tester, product: existing, interact: () async {
+        await tester.tap(find.text('Satış KDV dahil'));
+        await tester.pump();
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Satış fiyatı (KDV dahil)'),
+          '300',
+        );
+        await tester.pump();
+        expect(find.textContaining('Satış KDV hariç: 297,03 ₺'), findsOneWidget);
+        await tester.tap(find.text('Değişiklikleri kaydet'));
+      });
+      expect(p!.sellingPriceKurus, 29703);
+      expect(p.sellingPriceWithVatKurus, 30000);
+    });
   });
 }
