@@ -62,6 +62,22 @@ void main() {
       expect(p.isActive, false);
       expect(p.currentStock, 15);
     });
+
+    test('adjustStock sebepsiz veya sebepli stoğu düzeltir ve geçmişe yazar', () async {
+      await db.db.rawUpdate('UPDATE products SET current_stock = 12 WHERE barcode = ?', ['0001']);
+      final d1 = await repo.adjustStock(barcode: '0001', newStock: 10); // sebep boş
+      expect(d1, -2);
+      final d2 = await repo.adjustStock(barcode: '0001', newStock: 15, reason: 'Sayım');
+      expect(d2, 5);
+      expect((await repo.getByBarcode('0001'))!.currentStock, 15);
+
+      final history = await repo.listStockAdjustments(barcode: '0001');
+      expect(history.length, 2);
+      expect(history[0].delta, 5);
+      expect(history[0].reason, 'Sayım');
+      expect(history[1].delta, -2);
+      expect(history[1].reason, '');
+    });
   });
 
   group('ProductEditSheet', () {

@@ -13,7 +13,11 @@ import '../../data/product_repository.dart';
 import '../../data/supabase_sync_service.dart';
 import '../../domain/models.dart';
 import '../data_transfer/data_transfer_screen.dart';
+import '../receipt/supplier_summary_screen.dart';
+import 'bulk_price_update_screen.dart';
+import 'expiry_alerts_screen.dart';
 import 'product_edit_sheet.dart';
+import 'stock_adjustments_screen.dart';
 
 enum _StockFilter { all, outOfStock, lowStock }
 
@@ -174,15 +178,76 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
               PopupMenuItem(value: ThemeMode.dark, child: Text('Karanlık tema')),
             ],
           ),
-          IconButton(
-            tooltip: 'İçe / Dışa Aktar & Yedekle',
-            icon: const Icon(Icons.import_export),
-            onPressed: () async {
-              await Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const DataTransferScreen()),
-              );
-              if (mounted) await _load();
+          PopupMenuButton<String>(
+            tooltip: 'Araçlar',
+            icon: const Icon(Icons.more_vert),
+            onSelected: (action) async {
+              Widget? page;
+              switch (action) {
+                case 'adjustments':
+                  page = const StockAdjustmentsScreen();
+                case 'expiry':
+                  page = const ExpiryAlertsScreen();
+                case 'bulk_price':
+                  page = const BulkPriceUpdateScreen();
+                case 'suppliers':
+                  page = const SupplierSummaryScreen();
+                case 'transfer':
+                  page = const DataTransferScreen();
+              }
+              if (page != null) {
+                await Navigator.of(context).push(MaterialPageRoute(builder: (_) => page!));
+                if (mounted) await _load();
+              }
             },
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: 'adjustments',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.fact_check_outlined),
+                  title: Text('Stok Düzeltme Geçmişi'),
+                ),
+              ),
+              PopupMenuItem(
+                value: 'expiry',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.event_available_outlined),
+                  title: Text('SKT Takibi & Uyarılar'),
+                ),
+              ),
+              PopupMenuItem(
+                value: 'bulk_price',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.price_change_outlined),
+                  title: Text('Toplu Fiyat Güncelle'),
+                ),
+              ),
+              PopupMenuItem(
+                value: 'suppliers',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.storefront_outlined),
+                  title: Text('Tedarikçi Özeti'),
+                ),
+              ),
+              PopupMenuDivider(),
+              PopupMenuItem(
+                value: 'transfer',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.import_export),
+                  title: Text('Veri Aktarımı & Yedekle'),
+                ),
+              ),
+            ],
           ),
           if (kDebugMode)
             IconButton(
@@ -337,6 +402,10 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
         itemBuilder: (_, i) => _ProductCard(
           result: _results[i],
           onTap: () => _editProduct(_results[i].product),
+          onAdjustStock: () async {
+            final changed = await showStockAdjustDialog(context, _results[i].product);
+            if (changed == true && mounted) await _load();
+          },
         ),
       ),
     );
@@ -344,9 +413,14 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
 }
 
 class _ProductCard extends StatelessWidget {
-  const _ProductCard({required this.result, required this.onTap});
+  const _ProductCard({
+    required this.result,
+    required this.onTap,
+    required this.onAdjustStock,
+  });
   final ProductSearchResult result;
   final VoidCallback onTap;
+  final VoidCallback onAdjustStock;
 
   @override
   Widget build(BuildContext context) {
@@ -389,6 +463,12 @@ class _ProductCard extends StatelessWidget {
                       backgroundColor: theme.colorScheme.surfaceContainerHighest,
                     ),
                   const SizedBox(width: 4),
+                  IconButton(
+                    tooltip: 'Stok düzelt / sayım',
+                    icon: const Icon(Icons.tune, size: 18),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: onAdjustStock,
+                  ),
                   const Icon(Icons.edit_outlined, size: 18),
                 ],
               ),

@@ -14,6 +14,7 @@ class DraftLine {
     required this.unitPriceKurus,
     this.isWeighted = false,
     this.vatRate = 1,
+    this.expiryDate,
   });
 
   final String barcode;
@@ -22,6 +23,7 @@ class DraftLine {
   int unitPriceKurus; // KDV DAHİL: adetli ₺/adet, kiloluk ₺/kg (kuruş)
   final bool isWeighted;
   int vatRate;
+  DateTime? expiryDate;
 
   int get lineTotalKurus => isWeighted
       ? ScaleBarcode.lineTotalKurus(quantity, unitPriceKurus)
@@ -37,6 +39,7 @@ class DraftLine {
         'unitPriceKurus': unitPriceKurus,
         'isWeighted': isWeighted,
         'vatRate': vatRate,
+        'expiryDate': StockEntry.formatDateOnly(expiryDate),
       };
 
   factory DraftLine.fromJson(Map<String, dynamic> j) => DraftLine(
@@ -46,6 +49,9 @@ class DraftLine {
         unitPriceKurus: j['unitPriceKurus'] as int,
         isWeighted: (j['isWeighted'] as bool?) ?? false,
         vatRate: (j['vatRate'] as int?) ?? 1,
+        expiryDate: j['expiryDate'] == null
+            ? null
+            : DateTime.tryParse(j['expiryDate'] as String),
       );
 }
 
@@ -108,6 +114,7 @@ class ReceiptDraft extends ChangeNotifier {
           quantity: l.quantity,
           unitPurchasePriceKurus: l.unitPriceKurus,
           vatRate: isInvoice ? l.vatRate : 0,
+          expiryDate: l.expiryDate,
         ),
     ];
     return (receipt, entries);
@@ -152,7 +159,7 @@ class ReceiptDraft extends ChangeNotifier {
     return null;
   }
 
-  /// Yeni satır ekler; barkod zaten varsa satırı değiştirir (adet + fiyat).
+  /// Yeni satır ekler; barkod zaten varsa satırı değiştirir (adet + fiyat + SKT).
   void putLine(DraftLine line) {
     final existing = lineFor(line.barcode);
     if (existing == null) {
@@ -161,19 +168,27 @@ class ReceiptDraft extends ChangeNotifier {
       existing
         ..quantity = line.quantity
         ..unitPriceKurus = line.unitPriceKurus
-        ..vatRate = line.vatRate;
+        ..vatRate = line.vatRate
+        ..expiryDate = line.expiryDate;
     }
     notifyListeners();
   }
 
-  /// "Üstüne ekle": mevcut adede ekler, birim fiyatı ve KDV oranını günceller.
-  void addToLine(String barcode, int extraQuantity, int unitPriceKurus, {int? vatRate}) {
+  /// "Üstüne ekle": mevcut adede ekler, birim fiyatı, KDV oranını ve (varsa) SKT'yi günceller.
+  void addToLine(
+    String barcode,
+    int extraQuantity,
+    int unitPriceKurus, {
+    int? vatRate,
+    DateTime? expiryDate,
+  }) {
     final existing = lineFor(barcode);
     if (existing == null) return;
     existing
       ..quantity += extraQuantity
       ..unitPriceKurus = unitPriceKurus;
     if (vatRate != null) existing.vatRate = vatRate;
+    if (expiryDate != null) existing.expiryDate = expiryDate;
     notifyListeners();
   }
 

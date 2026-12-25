@@ -106,6 +106,23 @@ void main() {
 
       final sutRow = report.byProduct.firstWhere((e) => e.barcode == '8690000000012');
       expect(sutRow.totalQuantity, 2);
+
+      // Satış geçmişi & iptal/iade kontrolü: 1. satışı iptal et -> salça stoğu 3488 + 1012 = 4500 g
+      final history = await sales.listSales(
+        from: DateTime(2026, 12, 23),
+        to: DateTime(2026, 12, 24),
+      );
+      expect(history.length, 2);
+      expect(await sales.cancelSale(sale1.id), true);
+      expect(await sales.cancelSale(sale1.id), false); // 2. kez iptal stoğu tekrar artırmamalı
+      expect((await products.getByBarcode('2701402'))!.currentStock, 4500);
+
+      final reportAfterCancel = await sales.getReport(
+        from: DateTime(2026, 12, 23),
+        to: DateTime(2026, 12, 24),
+      );
+      expect(reportAfterCancel.saleCount, 1);
+      expect(reportAfterCancel.finalTotalKurus, 14140);
     });
 
     test('UTC (+00:00 / Z) kayıtlı satışlar raporda yerel saate göre doğru güne düşer', () async {

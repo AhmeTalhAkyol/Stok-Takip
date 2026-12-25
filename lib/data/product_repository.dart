@@ -1,5 +1,7 @@
 import 'package:sqflite/sqflite.dart';
+import 'package:uuid/uuid.dart';
 
+import '../core/money.dart';
 import '../core/scale_barcode.dart';
 import '../core/text_fold.dart';
 import '../core/trusted_clock.dart';
@@ -159,5 +161,140 @@ class ProductRepository {
       for (final product in iterable)
         ProductSearchResult(product, lastByBarcode[product.barcode]),
     ];
+  }
+
+  /// Manuel sayım / fire / stok düzeltme: mevcut stoğu [newStock] değerine günceller
+  /// ve farkı (`delta`) `stock_adjustments` geçmiş tablosuna kaydeder.
+  /// [reason] tamamen opsiyoneldir.
+  Future<int> adjustStock({
+    required String barcode,
+    required int newStock,
+    String? reason,
+  }) async {
+    final nowIso = TrustedClock.now().toIso8601String();
+    const uuid = Uuid();
+    return _db.transaction((txn) async {
+      final rows = await txn.query(
+        'products',
+        columns: ['current_stock'],
+        where: 'barcode = ?',
+        whereArgs: [barcode],
+      );
+      if (rows.isEmpty) throw StateError('Ürün bulunamadı: $barcode');
+      final current = (rows.first['current_stock'] as num).toInt();
+      final delta = newStock - current;
+      if (delta == 0) return 0;
+
+      await txn.update(
+        'products',
+        {'current_stock': newStock},
+        where: 'barcode = ?',
+        whereArgs: [barcode],
+      );
+      await txn.insert('stock_adjustments', {
+        'id': uuid.v4(),
+        'barcode': barcode,
+        'delta': delta,
+        'reason': (reason ?? '').trim(),
+        'created_at': nowIso,
+      });
+      return delta;
+    });
+  }
+
+  /// Stok düzeltme geçmişini en yeniden eskiye listeler.
+  Future<List<StockAdjustmentRecord>> listStockAdjustments({
+    String? barcode,
+    int limit = 200,
+  }) async {
+    final rows = await _db.rawQuery('''
+      SELECT
+        sa.id,
+        sa.barcode,
+        sa.delta,
+        sa.reason,
+        sa.created_at,
+        p.name AS product_name,
+        COALESCE(p.is_weighted, 0) AS is_weighted
+      FROM stock_adjustments sa
+      JOIN products p ON p.barcode = sa.barcode
+      ${barcode == null ? '' : 'WHERE sa.barcode = ?'}
+      ORDER BY sa.created_at DESC, sa.rowid DESC
+      LIMIT ?
+    ''', [
+      ?barcode,
+      limit,
+    ]);
+    return [
+      for (final r in rows)
+        StockAdjustmentRecord(
+          id: r['id'] as String,
+          barcode: r['barcode'] as String,
+          productName: r['product_name'] as String,
+          isWeighted: ((r['is_weighted'] as int?) ?? 0) == 1,
+          delta: (r['delta'] as num).toInt(),
+          reason: (r['reason'] as String?) ?? '',
+          createdAt: DateTime.parse(r['created_at'] as String).toLocal(),
+        ),
+    ];
+  }
+
+  /// Toplu fiyat güncelleme için yeni KDV dahil ve KDV hariç satış fiyatını hesaplar.
+  /// Satış fiyatı 0 olan ürünler değiştirilmez.
+  static ({int newGrossKurus, int newNetKurus}) computeBulkSellingPrice(
+    Product product, {
+    required double percentChange,
+    int? roundToKurus,
+  }) {
+    if (product.sellingPriceKurus <= 0) {
+      return (newGrossKurus: 0, newNetKurus: 0);
+    }
+    final oldGross = product.sellingPriceWithVatKurus;
+    var newGross = (oldGross * (1.0 + percentChange / 100.0)).round();
+    if (newGross < 0) newGross = 0;
+    if (roundToKurus != null && roundToKurus > 0 && newGross > 0) {
+      newGross = ((newGross + roundToKurus ~/ 2) ~/ roundToKurus) * roundToKurus;
+    }
+    final newNet = Money.netFromGross(newGross, product.vatRate);
+    return (newGrossKurus: newGross, newNetKurus: newNet);
+  }
+
+  /// Filtreye uyan ürünlerin satış fiyatını yüzde oranında toplu günceller.
+  /// Tüm güncellemeler tek transaction içinde yapılır ve bulut senkronizasyonu için işaretlenir.
+  Future<int> bulkUpdateSellingPrice({
+    String query = '',
+    required double percentChange,
+    bool includeInactive = false,
+    int? roundToKurus,
+  }) async {
+    if (percentChange == 0) return 0;
+    final matches = await listAll(query: query, includeInactive: includeInactive);
+    final nowUtc = TrustedClock.now().toUtc().toIso8601String();
+    var updatedCount = 0;
+
+    await _db.transaction((txn) async {
+      for (final item in matches) {
+        final p = item.product;
+        if (p.sellingPriceKurus <= 0) continue;
+        final calc = computeBulkSellingPrice(
+          p,
+          percentChange: percentChange,
+          roundToKurus: roundToKurus,
+        );
+        if (calc.newNetKurus == p.sellingPriceKurus) continue;
+        await txn.update(
+          'products',
+          {
+            'selling_price_kurus': calc.newNetKurus,
+            'updated_at': nowUtc,
+            'is_dirty': 1,
+          },
+          where: 'barcode = ?',
+          whereArgs: [p.barcode],
+        );
+        updatedCount++;
+      }
+    });
+    return updatedCount;
   }
 }

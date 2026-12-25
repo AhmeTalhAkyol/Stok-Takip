@@ -43,6 +43,7 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
   ({int year, int month})? _selectedMonth;
   List<({int year, int month})> _months = const [];
   SalesReportSummary? _summary;
+  List<SaleHistoryItem> _sales = [];
   DateTime? _rangeFrom;
   DateTime? _rangeTo;
   bool _loading = true;
@@ -108,6 +109,7 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
     final activeMonth = _selectedMonth ?? currentYm;
     final (from, to) = _rangeFor(_period, cutoff, activeMonth);
     final summary = await saleRepo.getReport(from: from, to: to);
+    final sales = await saleRepo.listSales(from: from, to: to);
     if (!mounted) return;
     setState(() {
       _cutoff = cutoff;
@@ -116,8 +118,290 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
       _rangeFrom = from;
       _rangeTo = to;
       _summary = summary;
+      _sales = sales;
       _loading = false;
     });
+  }
+
+  Future<void> _openSaleDetail(SaleHistoryItem item) async {
+    final saleRepo = context.read<SaleRepository>();
+    final messenger = ScaffoldMessenger.of(context);
+    SupabaseSyncService? sync;
+    try {
+      sync = context.read<SupabaseSyncService>();
+    } catch (_) {}
+    final details = await saleRepo.getSaleItems(item.sale.id);
+    if (!mounted) return;
+
+    final result = await showModalBottomSheet<({String action, Map<String, int> returns})>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (ctx) {
+        final selected = <String, int>{};
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            final sale = item.sale;
+            final theme = Theme.of(ctx);
+            final hasAnyPreviousReturn = details.any((d) => d.item.hasReturn);
+
+            var selectedRefundKurus = 0;
+            for (final d in details) {
+              final q = selected[d.item.id] ?? 0;
+              if (q > 0 && d.item.quantity > 0) {
+                selectedRefundKurus +=
+                    (d.item.lineTotalKurus * q + d.item.quantity ~/ 2) ~/ d.item.quantity;
+              }
+            }
+            final hasSelected = selected.values.any((v) => v > 0);
+
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Satış Detayı • ${DateFormat('dd.MM.yyyy HH:mm').format(sale.saleDate)}',
+                          style: theme.textTheme.titleMedium,
+                        ),
+                      ),
+                      if (sale.isCancelled)
+                        Chip(
+                          label: const Text('İPTAL'),
+                          backgroundColor: theme.colorScheme.errorContainer,
+                          visualDensity: VisualDensity.compact,
+                        )
+                      else if (hasAnyPreviousReturn)
+                        Chip(
+                          label: const Text('KISMİ İADE'),
+                          backgroundColor: theme.colorScheme.tertiaryContainer,
+                          visualDensity: VisualDensity.compact,
+                        ),
+                    ],
+                  ),
+                  Text(
+                    '${sale.paymentMethod.label}  •  Tahsil edilen: ${Money.format(sale.finalTotalKurus, withSymbol: true)}'
+                    '${sale.priceAdjustmentKurus == 0 ? '' : '  •  Fark: ${sale.priceAdjustmentKurus > 0 ? '+' : ''}${Money.format(sale.priceAdjustmentKurus, withSymbol: true)}'}',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  if (!sale.isCancelled) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      'Kısmi iade için ürün adedini seçebilir veya tüm satışı iptal edebilirsiniz.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                  const Divider(height: 16),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 300),
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: details.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (_, i) {
+                        final d = details[i];
+                        final it = d.item;
+                        final remaining = it.remainingQuantity;
+                        final selQty = selected[it.id] ?? 0;
+                        final canReturn = !sale.isCancelled && remaining > 0;
+
+                        return ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            d.productName,
+                            style: it.isFullyReturned
+                                ? const TextStyle(decoration: TextDecoration.lineThrough)
+                                : null,
+                          ),
+                          subtitle: Text(
+                            '${it.barcode}  •  '
+                            '${ScaleBarcode.formatQuantity(it.quantity, isWeighted: it.isWeighted)}'
+                            '${it.hasReturn ? '  •  İade edildi: ${ScaleBarcode.formatQuantity(it.returnedQuantity, isWeighted: it.isWeighted)}' : ''}'
+                            '  •  ${Money.format(it.lineTotalKurus, withSymbol: true)}',
+                          ),
+                          trailing: !canReturn
+                              ? Text(
+                                  it.isFullyReturned
+                                      ? 'İade'
+                                      : Money.format(it.lineTotalKurus, withSymbol: true),
+                                  style: it.isFullyReturned
+                                      ? theme.textTheme.labelMedium
+                                          ?.copyWith(color: theme.colorScheme.error)
+                                      : null,
+                                )
+                              : it.isWeighted
+                                  ? Checkbox(
+                                      value: selQty > 0,
+                                      onChanged: (checked) {
+                                        setSheetState(() {
+                                          if (checked == true) {
+                                            selected[it.id] = remaining;
+                                          } else {
+                                            selected.remove(it.id);
+                                          }
+                                        });
+                                      },
+                                    )
+                                  : Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        IconButton(
+                                          visualDensity: VisualDensity.compact,
+                                          icon: const Icon(Icons.remove_circle_outline, size: 20),
+                                          onPressed: selQty > 0
+                                              ? () => setSheetState(() {
+                                                    if (selQty <= 1) {
+                                                      selected.remove(it.id);
+                                                    } else {
+                                                      selected[it.id] = selQty - 1;
+                                                    }
+                                                  })
+                                              : null,
+                                        ),
+                                        Text(
+                                          '$selQty/$remaining',
+                                          style: theme.textTheme.labelLarge?.copyWith(
+                                            color: selQty > 0 ? theme.colorScheme.error : null,
+                                            fontWeight: selQty > 0 ? FontWeight.bold : null,
+                                          ),
+                                        ),
+                                        IconButton(
+                                          visualDensity: VisualDensity.compact,
+                                          icon: const Icon(Icons.add_circle_outline, size: 20),
+                                          onPressed: selQty < remaining
+                                              ? () => setSheetState(() {
+                                                    selected[it.id] = selQty + 1;
+                                                  })
+                                              : null,
+                                        ),
+                                      ],
+                                    ),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  if (!sale.isCancelled) ...[
+                    if (hasSelected) ...[
+                      Text(
+                        'Seçili iade tutarı: ${Money.format(selectedRefundKurus, withSymbol: true)}',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          color: theme.colorScheme.error,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      FilledButton.icon(
+                        onPressed: () async {
+                          final ok = await showDialog<bool>(
+                            context: ctx,
+                            builder: (dCtx) => AlertDialog(
+                              title: const Text('Seçili ürünler iade edilsin mi?'),
+                              content: Text(
+                                'Seçili ürünlerin stokları geri eklenecek ve satış tutarından '
+                                '${Money.format(selectedRefundKurus, withSymbol: true)} düşülecek.',
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(dCtx, false),
+                                  child: const Text('Vazgeç'),
+                                ),
+                                FilledButton(
+                                  onPressed: () => Navigator.pop(dCtx, true),
+                                  child: const Text('Seçilenleri İade Et'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (ok == true && ctx.mounted) {
+                            Navigator.pop(
+                              ctx,
+                              (action: 'partial', returns: Map<String, int>.from(selected)),
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.assignment_return_outlined),
+                        label: const Text('Seçilenleri İade Et'),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: theme.colorScheme.error,
+                      ),
+                      onPressed: () async {
+                        final ok = await showDialog<bool>(
+                          context: ctx,
+                          builder: (dCtx) => AlertDialog(
+                            title: const Text('Tüm satış iptal / iade edilsin mi?'),
+                            content: const Text(
+                              'Bu satıştaki kalan tüm ürünlerin stokları otomatik geri eklenecek ve satış rapordan düşülecek.',
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(dCtx, false),
+                                child: const Text('Vazgeç'),
+                              ),
+                              FilledButton(
+                                onPressed: () => Navigator.pop(dCtx, true),
+                                child: const Text('Tümünü İptal Et'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (ok == true && ctx.mounted) {
+                          Navigator.pop(
+                            ctx,
+                            (action: 'cancel_all', returns: const <String, int>{}),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.undo),
+                      label: const Text('Tüm Satışı İptal Et'),
+                    ),
+                  ],
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    if (result == null) return;
+    if (result.action == 'cancel_all') {
+      final didCancel = await saleRepo.cancelSale(item.sale.id);
+      if (didCancel) {
+        sync?.tryAutoSync();
+        messenger.showSnackBar(
+          const SnackBar(content: Text('Satış iptal edildi, stoklar geri eklendi.')),
+        );
+        await _load();
+      }
+    } else if (result.action == 'partial') {
+      final res = await saleRepo.returnSaleItems(item.sale.id, result.returns);
+      if (res.returnedAmountKurus > 0 || res.fullyCancelled) {
+        sync?.tryAutoSync();
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              res.fullyCancelled
+                  ? 'Tüm kalemler iade edildi, satış iptal edildi ve stoklar geri eklendi.'
+                  : 'Kısmi iade kaydedildi (${Money.format(res.returnedAmountKurus, withSymbol: true)}), stoklar geri eklendi.',
+            ),
+          ),
+        );
+        await _load();
+      }
+    }
   }
 
   Future<void> _refreshWithSync() async {
@@ -451,6 +735,56 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
                                         ),
                                       ),
                                   ],
+                                ),
+                              ),
+                            ),
+                        const SizedBox(height: 16),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                          child: Text(
+                            'Satış Geçmişi (${_sales.length} kayıt)',
+                            style: theme.textTheme.titleMedium,
+                          ),
+                        ),
+                        if (_sales.isEmpty)
+                          const Padding(
+                            padding: EdgeInsets.all(16),
+                            child: Center(child: Text('Bu dönemde tekil satış kaydı yok.')),
+                          )
+                        else
+                          for (final sh in _sales)
+                            Card(
+                              clipBehavior: Clip.antiAlias,
+                              child: ListTile(
+                                onTap: () => _openSaleDetail(sh),
+                                leading: Icon(
+                                  sh.sale.isCancelled
+                                      ? Icons.cancel_outlined
+                                      : (sh.sale.paymentMethod == PaymentMethod.card
+                                          ? Icons.credit_card
+                                          : Icons.payments_outlined),
+                                  color: sh.sale.isCancelled ? theme.colorScheme.error : null,
+                                ),
+                                title: Text(
+                                  '${DateFormat('dd.MM HH:mm').format(sh.sale.saleDate)}  •  ${sh.sale.paymentMethod.label}',
+                                  style: sh.sale.isCancelled
+                                      ? const TextStyle(decoration: TextDecoration.lineThrough)
+                                      : null,
+                                ),
+                                subtitle: Text(
+                                  sh.sale.isCancelled
+                                      ? 'İPTAL / İADE EDİLDİ • ${sh.itemCount} kalem'
+                                      : '${sh.itemCount} kalem'
+                                          '${sh.sale.priceAdjustmentKurus == 0 ? '' : '  •  Fark: ${sh.sale.priceAdjustmentKurus > 0 ? '+' : ''}${Money.format(sh.sale.priceAdjustmentKurus, withSymbol: true)}'}',
+                                ),
+                                trailing: Text(
+                                  Money.format(sh.sale.finalTotalKurus, withSymbol: true),
+                                  style: theme.textTheme.titleSmall?.copyWith(
+                                    decoration: sh.sale.isCancelled
+                                        ? TextDecoration.lineThrough
+                                        : null,
+                                    color: sh.sale.isCancelled ? theme.colorScheme.error : null,
+                                  ),
                                 ),
                               ),
                             ),

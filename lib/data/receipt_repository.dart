@@ -224,6 +224,7 @@ class ReceiptRepository {
         e.quantity,
         e.unit_purchase_price_kurus,
         e.vat_rate,
+        e.expiry_date,
         p.name AS product_name,
         p.is_weighted AS is_weighted
       FROM stock_entries e
@@ -333,5 +334,110 @@ class ReceiptRepository {
       if (s.receipt.id == receiptId) return s;
     }
     return null;
+  }
+
+  /// SKT (son kullanma tarihi) girilmiş tüm alış partilerini en yakın tarihten başlayarak listeler.
+  Future<List<ExpiringBatchRecord>> listExpiringBatches({int? maxDaysFromNow}) async {
+    final rows = await _appDb.db.rawQuery('''
+      SELECT
+        e.id AS entry_id,
+        e.barcode,
+        e.quantity AS batch_qty,
+        e.expiry_date,
+        p.name AS product_name,
+        COALESCE(p.is_weighted, 0) AS is_weighted,
+        p.current_stock,
+        r.supplier_name,
+        r.receipt_date
+      FROM stock_entries e
+      JOIN products p ON p.barcode = e.barcode
+      JOIN receipts r ON r.id = e.receipt_id
+      WHERE e.expiry_date IS NOT NULL
+        AND e.expiry_date != ''
+        AND p.is_active = 1
+      ORDER BY e.expiry_date ASC, p.name COLLATE NOCASE
+    ''');
+
+    final today = TrustedClock.now();
+    final todayOnly = DateTime(today.year, today.month, today.day);
+    final results = <ExpiringBatchRecord>[];
+    for (final m in rows) {
+      final exp = DateTime.tryParse(m['expiry_date'] as String);
+      if (exp == null) continue;
+      final daysLeft = DateTime(exp.year, exp.month, exp.day).difference(todayOnly).inDays;
+      if (maxDaysFromNow != null && daysLeft > maxDaysFromNow) continue;
+      results.add(ExpiringBatchRecord(
+        entryId: m['entry_id'] as String,
+        barcode: m['barcode'] as String,
+        productName: m['product_name'] as String,
+        isWeighted: ((m['is_weighted'] as int?) ?? 0) == 1,
+        currentStock: (m['current_stock'] as num).toInt(),
+        batchQuantity: (m['batch_qty'] as num).toInt(),
+        expiryDate: exp,
+        supplierName: m['supplier_name'] as String,
+        receiptDate: DateTime.parse(m['receipt_date'] as String).toLocal(),
+      ));
+    }
+    return results;
+  }
+
+  /// Tedarikçi bazında alım toplamlarını en yüksek tutardan başlayarak döndürür.
+  /// [year] ve [month] verilirse yalnızca o aydaki fiş/faturaları özetler.
+  Future<List<SupplierSummary>> listSupplierSummaries({int? year, int? month}) async {
+    final rows = await _appDb.db.rawQuery('''
+      SELECT supplier_name, receipt_date, total_amount_kurus, doc_type
+      FROM receipts
+      ORDER BY receipt_date DESC, rowid DESC
+    ''');
+
+    final byKey = <String, ({
+      String displayName,
+      int receiptCount,
+      int invoiceCount,
+      int totalAmountKurus,
+      DateTime lastDate,
+    })>{};
+
+    for (final m in rows) {
+      final date = DateTime.parse(m['receipt_date'] as String).toLocal();
+      if (year != null && month != null && (date.year != year || date.month != month)) {
+        continue;
+      }
+      final rawName = (m['supplier_name'] as String).trim();
+      final key = foldForSearch(rawName);
+      final amount = (m['total_amount_kurus'] as num).toInt();
+      final isInv = ReceiptType.fromDb(m['doc_type'] as String?) == ReceiptType.invoice;
+
+      final prev = byKey[key];
+      if (prev == null) {
+        byKey[key] = (
+          displayName: rawName,
+          receiptCount: isInv ? 0 : 1,
+          invoiceCount: isInv ? 1 : 0,
+          totalAmountKurus: amount,
+          lastDate: date,
+        );
+      } else {
+        byKey[key] = (
+          displayName: prev.displayName,
+          receiptCount: prev.receiptCount + (isInv ? 0 : 1),
+          invoiceCount: prev.invoiceCount + (isInv ? 1 : 0),
+          totalAmountKurus: prev.totalAmountKurus + amount,
+          lastDate: date.isAfter(prev.lastDate) ? date : prev.lastDate,
+        );
+      }
+    }
+
+    final list = [
+      for (final v in byKey.values)
+        SupplierSummary(
+          supplierName: v.displayName,
+          receiptCount: v.receiptCount,
+          invoiceCount: v.invoiceCount,
+          totalAmountKurus: v.totalAmountKurus,
+          lastReceiptDate: v.lastDate,
+        ),
+    ]..sort((a, b) => b.totalAmountKurus.compareTo(a.totalAmountKurus));
+    return list;
   }
 }

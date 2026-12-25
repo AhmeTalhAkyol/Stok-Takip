@@ -122,6 +122,7 @@ class StockEntry {
   final int quantity;
   final int unitPurchasePriceKurus; // KDV DAHİL birim/kg alış fiyatı (kuruş)
   final int vatRate;
+  final DateTime? expiryDate; // opsiyonel SKT (YYYY-MM-DD)
 
   const StockEntry({
     required this.id,
@@ -130,6 +131,7 @@ class StockEntry {
     required this.quantity,
     required this.unitPurchasePriceKurus,
     this.vatRate = 1,
+    this.expiryDate,
   });
 
   int get lineTotalKurus => quantity * unitPurchasePriceKurus;
@@ -141,6 +143,14 @@ class StockEntry {
   int vatFor({required bool isWeighted}) =>
       Money.vatFromGross(lineTotalFor(isWeighted: isWeighted), vatRate);
 
+  static String? formatDateOnly(DateTime? d) {
+    if (d == null) return null;
+    final y = d.year.toString().padLeft(4, '0');
+    final m = d.month.toString().padLeft(2, '0');
+    final day = d.day.toString().padLeft(2, '0');
+    return '$y-$m-$day';
+  }
+
   factory StockEntry.fromMap(Map<String, Object?> m) => StockEntry(
         id: m['id'] as String,
         receiptId: m['receipt_id'] as String,
@@ -148,6 +158,9 @@ class StockEntry {
         quantity: m['quantity'] as int,
         unitPurchasePriceKurus: m['unit_purchase_price_kurus'] as int,
         vatRate: (m['vat_rate'] as int?) ?? 1,
+        expiryDate: m['expiry_date'] == null
+            ? null
+            : DateTime.tryParse(m['expiry_date'] as String),
       );
 
   Map<String, Object?> toMap() => {
@@ -157,7 +170,32 @@ class StockEntry {
         'quantity': quantity,
         'unit_purchase_price_kurus': unitPurchasePriceKurus,
         'vat_rate': vatRate,
+        'expiry_date': formatDateOnly(expiryDate),
       };
+}
+
+class ExpiringBatchRecord {
+  final String entryId;
+  final String barcode;
+  final String productName;
+  final bool isWeighted;
+  final int currentStock;
+  final int batchQuantity;
+  final DateTime expiryDate;
+  final String supplierName;
+  final DateTime receiptDate;
+
+  const ExpiringBatchRecord({
+    required this.entryId,
+    required this.barcode,
+    required this.productName,
+    required this.isWeighted,
+    required this.currentStock,
+    required this.batchQuantity,
+    required this.expiryDate,
+    required this.supplierName,
+    required this.receiptDate,
+  });
 }
 
 /// Ürünün en son alış bilgisi (stock_entries + receipts birleşimi).
@@ -268,6 +306,8 @@ class Sale {
   final int subtotalKurus;
   final int finalTotalKurus;
   final int priceAdjustmentKurus; // finalTotalKurus - subtotalKurus
+  final bool isCancelled;
+  final DateTime? cancelledAt;
 
   const Sale({
     required this.id,
@@ -276,6 +316,8 @@ class Sale {
     required this.subtotalKurus,
     required this.finalTotalKurus,
     required this.priceAdjustmentKurus,
+    this.isCancelled = false,
+    this.cancelledAt,
   });
 
   factory Sale.fromMap(Map<String, Object?> m) => Sale(
@@ -285,6 +327,10 @@ class Sale {
         subtotalKurus: m['subtotal_kurus'] as int,
         finalTotalKurus: m['final_total_kurus'] as int,
         priceAdjustmentKurus: m['price_adjustment_kurus'] as int,
+        isCancelled: ((m['is_cancelled'] as int?) ?? 0) == 1,
+        cancelledAt: m['cancelled_at'] == null
+            ? null
+            : DateTime.parse(m['cancelled_at'] as String).toLocal(),
       );
 
   Map<String, Object?> toMap() => {
@@ -294,7 +340,49 @@ class Sale {
         'subtotal_kurus': subtotalKurus,
         'final_total_kurus': finalTotalKurus,
         'price_adjustment_kurus': priceAdjustmentKurus,
+        'is_cancelled': isCancelled ? 1 : 0,
+        'cancelled_at': cancelledAt?.toIso8601String(),
       };
+}
+
+class SaleHistoryItem {
+  final Sale sale;
+  final int itemCount;
+
+  const SaleHistoryItem({
+    required this.sale,
+    required this.itemCount,
+  });
+}
+
+class SaleItemDetail {
+  final SaleItem item;
+  final String productName;
+
+  const SaleItemDetail({
+    required this.item,
+    required this.productName,
+  });
+}
+
+class StockAdjustmentRecord {
+  final String id;
+  final String barcode;
+  final String productName;
+  final bool isWeighted;
+  final int delta; // + veya - (adet veya gram)
+  final String reason; // boş olabilir
+  final DateTime createdAt;
+
+  const StockAdjustmentRecord({
+    required this.id,
+    required this.barcode,
+    required this.productName,
+    required this.isWeighted,
+    required this.delta,
+    required this.reason,
+    required this.createdAt,
+  });
 }
 
 class SaleItem {
@@ -307,6 +395,7 @@ class SaleItem {
   final int lineTotalKurus; // KDV DAHİL satır toplamı (kuruş)
   final int vatRate;
   final int vatKurus;
+  final int returnedQuantity; // İade/iptal edilen adet veya gram
 
   const SaleItem({
     required this.id,
@@ -318,7 +407,12 @@ class SaleItem {
     required this.lineTotalKurus,
     this.vatRate = 1,
     this.vatKurus = 0,
+    this.returnedQuantity = 0,
   });
+
+  int get remainingQuantity => quantity - returnedQuantity;
+  bool get isFullyReturned => returnedQuantity >= quantity;
+  bool get hasReturn => returnedQuantity > 0;
 
   factory SaleItem.fromMap(Map<String, Object?> m) => SaleItem(
         id: m['id'] as String,
@@ -330,6 +424,7 @@ class SaleItem {
         lineTotalKurus: m['line_total_kurus'] as int,
         vatRate: (m['vat_rate'] as int?) ?? 1,
         vatKurus: (m['vat_kurus'] as int?) ?? 0,
+        returnedQuantity: (m['returned_quantity'] as int?) ?? 0,
       );
 
   Map<String, Object?> toMap() => {
@@ -342,6 +437,7 @@ class SaleItem {
         'line_total_kurus': lineTotalKurus,
         'vat_rate': vatRate,
         'vat_kurus': vatKurus,
+        'returned_quantity': returnedQuantity,
       };
 }
 
@@ -401,4 +497,23 @@ class SalesReportSummary {
   /// Alış fiyatı bilinen satırların (kasa düzleme/indirim farkı düşülerek) tahmini net kârı.
   int get estimatedProfitKurus =>
       costedRevenueKurus > 0 ? (costedRevenueKurus + totalAdjustmentKurus) - totalCostKurus : 0;
+}
+
+/// Tedarikçi bazlı alım özeti.
+class SupplierSummary {
+  final String supplierName;
+  final int receiptCount;
+  final int invoiceCount;
+  final int totalAmountKurus;
+  final DateTime lastReceiptDate;
+
+  const SupplierSummary({
+    required this.supplierName,
+    required this.receiptCount,
+    required this.invoiceCount,
+    required this.totalAmountKurus,
+    required this.lastReceiptDate,
+  });
+
+  int get totalDocumentCount => receiptCount + invoiceCount;
 }

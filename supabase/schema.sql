@@ -31,11 +31,13 @@ create table if not exists public.stock_entries (
   barcode text not null references public.products(barcode),
   quantity integer not null check (quantity > 0),
   unit_purchase_price_kurus integer not null check (unit_purchase_price_kurus >= 0),
-  vat_rate integer not null default 1 check (vat_rate in (0, 1, 10, 20))
+  vat_rate integer not null default 1 check (vat_rate in (0, 1, 10, 20)),
+  expiry_date date
 );
 
 create index if not exists idx_stock_entries_barcode on public.stock_entries(barcode);
 create index if not exists idx_stock_entries_receipt on public.stock_entries(receipt_id);
+create index if not exists idx_stock_entries_expiry on public.stock_entries(expiry_date) where expiry_date is not null;
 create index if not exists idx_receipts_date on public.receipts(receipt_date desc);
 
 -- Çoklu cihazda stok çakışmasını önleyen trigger:
@@ -85,6 +87,8 @@ create table if not exists public.sales (
   subtotal_kurus integer not null check (subtotal_kurus >= 0),
   final_total_kurus integer not null check (final_total_kurus >= 0),
   price_adjustment_kurus integer not null default 0,
+  is_cancelled boolean not null default false,
+  cancelled_at timestamptz,
   created_at timestamptz not null default now()
 );
 
@@ -97,7 +101,8 @@ create table if not exists public.sale_items (
   unit_price_kurus integer not null check (unit_price_kurus >= 0),
   line_total_kurus integer not null check (line_total_kurus >= 0),
   vat_rate integer not null default 1 check (vat_rate in (0, 1, 10, 20)),
-  vat_kurus integer not null default 0 check (vat_kurus >= 0)
+  vat_kurus integer not null default 0 check (vat_kurus >= 0),
+  returned_quantity integer not null default 0 check (returned_quantity >= 0 and returned_quantity <= quantity)
 );
 
 create index if not exists idx_sales_date on public.sales(sale_date desc);
@@ -110,18 +115,35 @@ language plpgsql
 security invoker
 set search_path = ''
 as $$
+declare
+  v_delta integer;
 begin
   if (tg_op = 'INSERT') then
-    update public.products
-       set current_stock = current_stock - new.quantity,
-           updated_at = now()
-     where barcode = new.barcode;
+    v_delta := new.quantity - new.returned_quantity;
+    if v_delta <> 0 then
+      update public.products
+         set current_stock = current_stock - v_delta,
+             updated_at = now()
+       where barcode = new.barcode;
+    end if;
+    return new;
+  elsif (tg_op = 'UPDATE') then
+    v_delta := new.returned_quantity - old.returned_quantity;
+    if v_delta <> 0 then
+      update public.products
+         set current_stock = current_stock + v_delta,
+             updated_at = now()
+       where barcode = new.barcode;
+    end if;
     return new;
   elsif (tg_op = 'DELETE') then
-    update public.products
-       set current_stock = current_stock + old.quantity,
-           updated_at = now()
-     where barcode = old.barcode;
+    v_delta := old.quantity - old.returned_quantity;
+    if v_delta <> 0 then
+      update public.products
+         set current_stock = current_stock + v_delta,
+             updated_at = now()
+       where barcode = old.barcode;
+    end if;
     return old;
   end if;
   return null;
@@ -130,8 +152,32 @@ $$;
 
 drop trigger if exists trg_sale_items_delta on public.sale_items;
 create trigger trg_sale_items_delta
-after insert or delete on public.sale_items
+after insert or update of returned_quantity or delete on public.sale_items
 for each row execute function public.apply_sale_item_delta();
+
+-- Satış iptal/iade (DELETE yerine soft-cancel): is_cancelled false -> true olunca
+-- iade edilmemiş kalemleri returned_quantity = quantity yapar (stok trg_sale_items_delta ile geri eklenir).
+create or replace function public.apply_sale_cancel_delta()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+begin
+  if (old.is_cancelled = false and new.is_cancelled = true) then
+    update public.sale_items
+       set returned_quantity = quantity
+     where sale_id = new.id
+       and returned_quantity < quantity;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_sales_cancel_delta on public.sales;
+create trigger trg_sales_cancel_delta
+after update of is_cancelled on public.sales
+for each row execute function public.apply_sale_cancel_delta();
 
 create table if not exists public.stock_adjustments (
   id uuid primary key,
@@ -185,6 +231,9 @@ alter table public.products add column if not exists vat_rate integer not null d
 alter table public.products add column if not exists is_weighted boolean not null default false;
 alter table public.receipts add column if not exists doc_type text not null default 'receipt' check (doc_type in ('receipt', 'invoice'));
 alter table public.stock_entries add column if not exists vat_rate integer not null default 1;
+alter table public.stock_entries add column if not exists expiry_date date;
+alter table public.sales add column if not exists is_cancelled boolean not null default false;
+alter table public.sales add column if not exists cancelled_at timestamptz;
 alter table public.sale_items add column if not exists is_weighted boolean not null default false;
 alter table public.sale_items add column if not exists vat_rate integer not null default 1;
 alter table public.sale_items add column if not exists vat_kurus integer not null default 0 check (vat_kurus >= 0);

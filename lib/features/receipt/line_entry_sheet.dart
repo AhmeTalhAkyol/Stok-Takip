@@ -23,6 +23,7 @@ class LineEntryResult {
     required this.vatRate,
     required this.mergeMode,
     this.isWeighted = false,
+    this.expiryDate,
     this.newProduct,
   });
 
@@ -33,6 +34,7 @@ class LineEntryResult {
   final int vatRate;
   final MergeMode mergeMode;
   final bool isWeighted;
+  final DateTime? expiryDate;
   final Product? newProduct;
 }
 
@@ -103,6 +105,7 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
   bool _sellPriceIncludesVat = true;
   late bool _isWeighted;
   MergeMode _mergeMode = MergeMode.addOnTop;
+  DateTime? _expiryDate;
 
   bool get _isNew => widget.product == null;
   int get _effectiveProductVatRate => widget.includeVat ? _vatRate : _newProductVatRate;
@@ -117,6 +120,7 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
       _vatMode = VatInputMode.included;
     }
     _isWeighted = widget.product?.isWeighted ?? (widget.initialWeightGrams != null);
+    _expiryDate = widget.existingLine?.expiryDate;
     // Terazi barkodu okutulduysa etiketteki gramajı kg olarak otomatik doldur.
     if (widget.initialWeightGrams != null && widget.initialWeightGrams! > 0) {
       _qty.text = ScaleBarcode.formatQuantity(
@@ -223,6 +227,20 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
     });
   }
 
+  Future<void> _pickExpiryDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _expiryDate ?? DateTime(now.year, now.month + 6, now.day),
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2100),
+      helpText: 'Son Kullanma Tarihi (SKT)',
+    );
+    if (picked != null && mounted) {
+      setState(() => _expiryDate = DateTime(picked.year, picked.month, picked.day));
+    }
+  }
+
   void _submit() {
     if (!_formKey.currentState!.validate()) return;
     final q = _quantity!;
@@ -243,6 +261,7 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
         vatRate: widget.includeVat ? _vatRate : 0,
         mergeMode: widget.existingLine == null ? MergeMode.replace : _mergeMode,
         isWeighted: _isWeighted,
+        expiryDate: _expiryDate,
         newProduct: _isNew
             ? Product(
                 barcode: widget.barcode,
@@ -449,6 +468,30 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
                   ),
                   const SizedBox(height: 6),
                   _buildComputedInfo(theme),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _pickExpiryDate,
+                          icon: const Icon(Icons.event_outlined, size: 18),
+                          label: Text(
+                            _expiryDate == null
+                                ? 'SKT ekle (opsiyonel)'
+                                : 'SKT: ${DateFormat('dd.MM.yyyy').format(_expiryDate!)}',
+                          ),
+                        ),
+                      ),
+                      if (_expiryDate != null) ...[
+                        const SizedBox(width: 6),
+                        IconButton(
+                          tooltip: 'SKT\'yi temizle',
+                          onPressed: () => setState(() => _expiryDate = null),
+                          icon: const Icon(Icons.close),
+                        ),
+                      ],
+                    ],
+                  ),
                   const SizedBox(height: 16),
                   Row(
                     children: [

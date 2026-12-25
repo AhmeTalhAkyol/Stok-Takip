@@ -191,6 +191,7 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
         result.quantity,
         result.unitPriceKurus,
         vatRate: result.vatRate,
+        expiryDate: result.expiryDate,
       );
     } else {
       draft.putLine(DraftLine(
@@ -200,6 +201,7 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
         unitPriceKurus: result.unitPriceKurus,
         isWeighted: result.isWeighted,
         vatRate: result.vatRate,
+        expiryDate: result.expiryDate,
       ));
     }
   }
@@ -459,7 +461,8 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
                               '${l.barcode}  •  '
                               '${ScaleBarcode.formatQuantity(l.quantity, isWeighted: l.isWeighted)} × '
                               '${Money.format(l.unitPriceKurus)}${l.isWeighted ? ' ₺/kg' : ''}'
-                              '${draft.isInvoice && l.vatRate > 0 ? '  •  KDV %${l.vatRate} (${Money.format(l.vatKurus, withSymbol: true)})' : ''}',
+                              '${draft.isInvoice && l.vatRate > 0 ? '  •  KDV %${l.vatRate} (${Money.format(l.vatKurus, withSymbol: true)})' : ''}'
+                              '${l.expiryDate == null ? '' : '  •  SKT: ${DateFormat('dd.MM.yyyy').format(l.expiryDate!)}'}',
                             ),
                             trailing: Text(Money.format(l.lineTotalKurus, withSymbol: true),
                                 style: theme.textTheme.titleSmall),

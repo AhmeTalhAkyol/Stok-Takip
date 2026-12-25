@@ -286,7 +286,7 @@ class SupabaseSyncService extends ChangeNotifier {
         p.barcode,
         p.current_stock,
         COALESCE((SELECT SUM(se.quantity) FROM stock_entries se WHERE se.barcode = p.barcode), 0) AS in_qty,
-        COALESCE((SELECT SUM(si.quantity) FROM sale_items si WHERE si.barcode = p.barcode), 0) AS out_qty,
+        COALESCE((SELECT SUM(si.quantity - COALESCE(si.returned_quantity, 0)) FROM sale_items si JOIN sales s ON s.id = si.sale_id WHERE si.barcode = p.barcode AND COALESCE(s.is_cancelled, 0) = 0), 0) AS out_qty,
         COALESCE((SELECT SUM(sa.delta) FROM stock_adjustments sa WHERE sa.barcode = p.barcode), 0) AS adj_qty
       FROM products p
     ''');
@@ -446,6 +446,7 @@ class SupabaseSyncService extends ChangeNotifier {
             'quantity': e['quantity'],
             'unit_purchase_price_kurus': e['unit_purchase_price_kurus'],
             'vat_rate': (e['vat_rate'] as int?) ?? 1,
+            'expiry_date': e['expiry_date'],
           };
       if (cleanEntries.isNotEmpty) {
         await _postRows(
@@ -478,26 +479,49 @@ class SupabaseSyncService extends ChangeNotifier {
     }
 
     if (sales.isNotEmpty) {
-      final body = [
-        for (final s in sales)
-          {
-            ...s,
+      final cleanSales = [for (final s in sales) if (((s['is_dirty'] as int?) ?? 0) == 0) s];
+      final dirtySales = [for (final s in sales) if (((s['is_dirty'] as int?) ?? 0) == 1) s];
+      Map<String, Object?> mapSale(Map<String, Object?> s) => {
+            'id': s['id'],
             'sale_date': DateTime.parse(s['sale_date'] as String).toUtc().toIso8601String(),
-          },
-      ];
-      await _postRows(
-        config,
-        'sales',
-        'id',
-        body,
-        resolution: 'ignore-duplicates',
-      );
+            'payment_method': s['payment_method'],
+            'subtotal_kurus': s['subtotal_kurus'],
+            'final_total_kurus': s['final_total_kurus'],
+            'price_adjustment_kurus': s['price_adjustment_kurus'],
+            'is_cancelled': ((s['is_cancelled'] as int?) ?? 0) == 1,
+            'cancelled_at': s['cancelled_at'] == null
+                ? null
+                : DateTime.parse(s['cancelled_at'] as String).toUtc().toIso8601String(),
+          };
+      if (cleanSales.isNotEmpty) {
+        await _postRows(
+          config,
+          'sales',
+          'id',
+          [for (final s in cleanSales) mapSale(s)],
+          resolution: 'ignore-duplicates',
+        );
+      }
+      if (dirtySales.isNotEmpty) {
+        await _postRows(
+          config,
+          'sales',
+          'id',
+          [for (final s in dirtySales) mapSale(s)],
+          resolution: 'merge-duplicates',
+        );
+        await _appDb.db.transaction((txn) async {
+          for (final s in dirtySales) {
+            await txn.update('sales', {'is_dirty': 0}, where: 'id = ?', whereArgs: [s['id']]);
+          }
+        });
+      }
     }
 
     if (saleItems.isNotEmpty) {
-      final body = [
-        for (final si in saleItems)
-          {
+      final cleanItems = [for (final si in saleItems) if (((si['is_dirty'] as int?) ?? 0) == 0) si];
+      final dirtyItems = [for (final si in saleItems) if (((si['is_dirty'] as int?) ?? 0) == 1) si];
+      Map<String, Object?> mapSaleItem(Map<String, Object?> si) => {
             'id': si['id'],
             'sale_id': si['sale_id'],
             'barcode': si['barcode'],
@@ -507,15 +531,36 @@ class SupabaseSyncService extends ChangeNotifier {
             'line_total_kurus': si['line_total_kurus'],
             'vat_rate': (si['vat_rate'] as int?) ?? 1,
             'vat_kurus': (si['vat_kurus'] as int?) ?? 0,
-          },
-      ];
-      await _postRows(
-        config,
-        'sale_items',
-        'id',
-        body,
-        resolution: 'ignore-duplicates',
-      );
+            'returned_quantity': (si['returned_quantity'] as int?) ?? 0,
+          };
+      if (cleanItems.isNotEmpty) {
+        await _postRows(
+          config,
+          'sale_items',
+          'id',
+          [for (final si in cleanItems) mapSaleItem(si)],
+          resolution: 'ignore-duplicates',
+        );
+      }
+      if (dirtyItems.isNotEmpty) {
+        await _postRows(
+          config,
+          'sale_items',
+          'id',
+          [for (final si in dirtyItems) mapSaleItem(si)],
+          resolution: 'merge-duplicates',
+        );
+        await _appDb.db.transaction((txn) async {
+          for (final si in dirtyItems) {
+            await txn.update(
+              'sale_items',
+              {'is_dirty': 0},
+              where: 'id = ?',
+              whereArgs: [si['id']],
+            );
+          }
+        });
+      }
     }
 
     if (adjustments.isNotEmpty) {
@@ -578,15 +623,15 @@ class SupabaseSyncService extends ChangeNotifier {
     );
     final entries = await _fetchTable(
       config,
-      'stock_entries?select=id,receipt_id,barcode,quantity,unit_purchase_price_kurus,vat_rate&order=id.asc',
+      'stock_entries?select=id,receipt_id,barcode,quantity,unit_purchase_price_kurus,vat_rate,expiry_date&order=id.asc',
     );
     final sales = await _fetchTableOptional(
       config,
-      'sales?select=id,sale_date,payment_method,subtotal_kurus,final_total_kurus,price_adjustment_kurus&order=id.asc',
+      'sales?select=id,sale_date,payment_method,subtotal_kurus,final_total_kurus,price_adjustment_kurus,is_cancelled,cancelled_at&order=id.asc',
     );
     final saleItems = await _fetchTableOptional(
       config,
-      'sale_items?select=id,sale_id,barcode,quantity,is_weighted,unit_price_kurus,line_total_kurus,vat_rate,vat_kurus&order=id.asc',
+      'sale_items?select=id,sale_id,barcode,quantity,is_weighted,unit_price_kurus,line_total_kurus,vat_rate,vat_kurus,returned_quantity&order=id.asc',
     );
     final adjustments = await _fetchTableOptional(
       config,
@@ -686,35 +731,54 @@ class SupabaseSyncService extends ChangeNotifier {
             'quantity': (e['quantity'] as num).toInt(),
             'unit_purchase_price_kurus': (e['unit_purchase_price_kurus'] as num).toInt(),
             'vat_rate': (e['vat_rate'] as num?)?.toInt() ?? 1,
+            'expiry_date': e['expiry_date'] as String?,
             'is_dirty': 0,
           },
           conflictAlgorithm: ConflictAlgorithm.replace,
         );
       }
 
+      final dirtySaleRows = await txn.query('sales', columns: ['id'], where: 'is_dirty = 1');
+      final dirtySaleIds = {for (final s in dirtySaleRows) s['id'] as String};
       for (final s in sales) {
+        final id = s['id'] as String;
+        if (dirtySaleIds.contains(id)) continue;
+        final isCancelledRaw = s['is_cancelled'];
+        final isCancelledInt = isCancelledRaw is bool
+            ? (isCancelledRaw ? 1 : 0)
+            : (isCancelledRaw as int? ?? 0);
         await txn.insert(
           'sales',
           {
-            'id': s['id'] as String,
+            'id': id,
             'sale_date': DateTime.parse(s['sale_date'] as String).toLocal().toIso8601String(),
             'payment_method': s['payment_method'] as String,
             'subtotal_kurus': (s['subtotal_kurus'] as num).toInt(),
             'final_total_kurus': (s['final_total_kurus'] as num).toInt(),
             'price_adjustment_kurus': (s['price_adjustment_kurus'] as num).toInt(),
+            'is_cancelled': isCancelledInt,
+            'cancelled_at': s['cancelled_at'] == null
+                ? null
+                : DateTime.parse(s['cancelled_at'] as String).toLocal().toIso8601String(),
+            'is_dirty': 0,
           },
-          conflictAlgorithm: ConflictAlgorithm.ignore,
+          conflictAlgorithm: ConflictAlgorithm.replace,
         );
       }
 
+      final dirtySaleItemRows =
+          await txn.query('sale_items', columns: ['id'], where: 'is_dirty = 1');
+      final dirtySaleItemIds = {for (final si in dirtySaleItemRows) si['id'] as String};
       for (final si in saleItems) {
+        final id = si['id'] as String;
+        if (dirtySaleItemIds.contains(id)) continue;
         final isWeightedRaw = si['is_weighted'];
         final isWeightedInt =
             isWeightedRaw is bool ? (isWeightedRaw ? 1 : 0) : (isWeightedRaw as int? ?? 0);
         await txn.insert(
           'sale_items',
           {
-            'id': si['id'] as String,
+            'id': id,
             'sale_id': si['sale_id'] as String,
             'barcode': si['barcode'] as String,
             'quantity': (si['quantity'] as num).toInt(),
@@ -723,8 +787,10 @@ class SupabaseSyncService extends ChangeNotifier {
             'line_total_kurus': (si['line_total_kurus'] as num).toInt(),
             'vat_rate': (si['vat_rate'] as num?)?.toInt() ?? 1,
             'vat_kurus': (si['vat_kurus'] as num?)?.toInt() ?? 0,
+            'returned_quantity': (si['returned_quantity'] as num?)?.toInt() ?? 0,
+            'is_dirty': 0,
           },
-          conflictAlgorithm: ConflictAlgorithm.ignore,
+          conflictAlgorithm: ConflictAlgorithm.replace,
         );
       }
 

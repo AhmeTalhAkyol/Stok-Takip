@@ -5,7 +5,7 @@ class AppDatabase {
   AppDatabase._(this.db);
   final Database db;
 
-  static const _version = 10;
+  static const _version = 13;
 
   /// [path] verilmezse uygulamanın veritabanı klasörü kullanılır.
   /// Testlerde [inMemoryDatabasePath] verilebilir.
@@ -63,6 +63,27 @@ class AppDatabase {
           await db.execute('ALTER TABLE receipts ADD COLUMN photo_local_path TEXT');
           await db.execute('ALTER TABLE receipts ADD COLUMN photo_url TEXT');
         }
+        if (oldV < 11) {
+          await db.execute('ALTER TABLE sales ADD COLUMN is_cancelled INTEGER NOT NULL DEFAULT 0');
+          await db.execute('ALTER TABLE sales ADD COLUMN cancelled_at TEXT');
+          await db.execute('ALTER TABLE sales ADD COLUMN is_dirty INTEGER NOT NULL DEFAULT 0');
+        }
+        if (oldV < 12) {
+          await db.execute('ALTER TABLE stock_entries ADD COLUMN expiry_date TEXT');
+        }
+        if (oldV < 13) {
+          await db.execute(
+            'ALTER TABLE sale_items ADD COLUMN returned_quantity INTEGER NOT NULL DEFAULT 0',
+          );
+          await db.execute(
+            'ALTER TABLE sale_items ADD COLUMN is_dirty INTEGER NOT NULL DEFAULT 0',
+          );
+          await db.execute('''
+            UPDATE sale_items
+               SET returned_quantity = quantity
+             WHERE sale_id IN (SELECT id FROM sales WHERE is_cancelled = 1)
+          ''');
+        }
       },
     );
     return AppDatabase._(db);
@@ -106,6 +127,7 @@ class AppDatabase {
         quantity INTEGER NOT NULL,
         unit_purchase_price_kurus INTEGER NOT NULL,
         vat_rate INTEGER NOT NULL DEFAULT 1,
+        expiry_date TEXT,
         is_dirty INTEGER NOT NULL DEFAULT 0
       )''');
     await db.execute('CREATE INDEX idx_entries_barcode ON stock_entries(barcode)');
@@ -137,7 +159,10 @@ class AppDatabase {
         payment_method TEXT NOT NULL,
         subtotal_kurus INTEGER NOT NULL,
         final_total_kurus INTEGER NOT NULL,
-        price_adjustment_kurus INTEGER NOT NULL DEFAULT 0
+        price_adjustment_kurus INTEGER NOT NULL DEFAULT 0,
+        is_cancelled INTEGER NOT NULL DEFAULT 0,
+        cancelled_at TEXT,
+        is_dirty INTEGER NOT NULL DEFAULT 0
       )''');
     await db.execute('CREATE INDEX IF NOT EXISTS idx_sales_date ON sales(sale_date)');
 
@@ -151,7 +176,9 @@ class AppDatabase {
         unit_price_kurus INTEGER NOT NULL,
         line_total_kurus INTEGER NOT NULL,
         vat_rate INTEGER NOT NULL DEFAULT 1,
-        vat_kurus INTEGER NOT NULL DEFAULT 0
+        vat_kurus INTEGER NOT NULL DEFAULT 0,
+        returned_quantity INTEGER NOT NULL DEFAULT 0,
+        is_dirty INTEGER NOT NULL DEFAULT 0
       )''');
     await db.execute('CREATE INDEX IF NOT EXISTS idx_sale_items_sale ON sale_items(sale_id)');
     await db.execute('CREATE INDEX IF NOT EXISTS idx_sale_items_barcode ON sale_items(barcode)');

@@ -13,6 +13,7 @@ import '../../core/trusted_clock.dart';
 import '../../data/receipt_repository.dart';
 import '../../data/supabase_sync_service.dart';
 import '../../domain/models.dart';
+import 'supplier_summary_screen.dart';
 
 enum _DocFilter { all, receipt, invoice }
 
@@ -126,7 +127,20 @@ class _ReceiptHistoryScreenState extends State<ReceiptHistoryScreen> {
   Widget build(BuildContext context) {
     final inv = _invoiceVat;
     return Scaffold(
-      appBar: AppBar(title: const Text('Fiş / Fatura')),
+      appBar: AppBar(
+        title: const Text('Fiş / Fatura'),
+        actions: [
+          IconButton(
+            tooltip: 'Tedarikçi Özeti',
+            icon: const Icon(Icons.storefront_outlined),
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const SupplierSummaryScreen()),
+              );
+            },
+          ),
+        ],
+      ),
       body: Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
@@ -847,7 +861,8 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
                                   '${ScaleBarcode.formatQuantity(e.quantity, isWeighted: item.isWeighted)} × '
                                   '${Money.format(e.unitPurchasePriceKurus, withSymbol: true)}'
                                   '${item.isWeighted ? '/kg' : ''}'
-                                  '${r.isInvoice && e.vatRate > 0 ? '  •  KDV %${e.vatRate} (${Money.format(vat, withSymbol: true)})' : ''}',
+                                  '${r.isInvoice && e.vatRate > 0 ? '  •  KDV %${e.vatRate} (${Money.format(vat, withSymbol: true)})' : ''}'
+                                  '${e.expiryDate == null ? '' : '  •  SKT: ${DateFormat('dd.MM.yyyy').format(e.expiryDate!)}'}',
                                 ),
                                 trailing: Row(
                                   mainAxisSize: MainAxisSize.min,
