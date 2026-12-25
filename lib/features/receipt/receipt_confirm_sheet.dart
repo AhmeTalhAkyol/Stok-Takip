@@ -77,7 +77,7 @@ class _ReceiptConfirmSheetState extends State<ReceiptConfirmSheet> {
                 Text('${draft.docType.label}  •  ${draft.supplierName}  •  ${DateFormat('dd.MM.yyyy').format(draft.receiptDate)}'
                     '${draft.receiptNo == null ? '' : '  •  No: ${draft.receiptNo}'}'),
                 const SizedBox(height: 12),
-                _row(theme, 'Kalem / adet', '${draft.lines.length} / ${draft.totalQuantity}'),
+                _row(theme, 'Kalem / miktar', '${draft.lines.length} kalem (${draft.formattedQuantitySummary})'),
                 if (draft.isInvoice) ...[
                   _row(theme, 'KDV hariç ara toplam', Money.format(draft.netTotalKurus, withSymbol: true)),
                   _row(

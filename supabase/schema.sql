@@ -35,10 +35,79 @@ create table if not exists public.stock_entries (
   expiry_date date
 );
 
+create table if not exists public.sales (
+  id uuid primary key,
+  sale_date timestamptz not null,
+  payment_method text not null check (payment_method in ('cash', 'card')),
+  subtotal_kurus integer not null check (subtotal_kurus >= 0),
+  final_total_kurus integer not null check (final_total_kurus >= 0),
+  price_adjustment_kurus integer not null default 0,
+  is_cancelled boolean not null default false,
+  cancelled_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.sale_items (
+  id uuid primary key,
+  sale_id uuid not null references public.sales(id) on delete cascade,
+  barcode text not null references public.products(barcode),
+  quantity integer not null check (quantity > 0),
+  is_weighted boolean not null default false,
+  unit_price_kurus integer not null check (unit_price_kurus >= 0),
+  line_total_kurus integer not null check (line_total_kurus >= 0),
+  vat_rate integer not null default 1 check (vat_rate in (0, 1, 10, 20)),
+  vat_kurus integer not null default 0 check (vat_kurus >= 0),
+  returned_quantity integer not null default 0 check (returned_quantity >= 0 and returned_quantity <= quantity)
+);
+
+create table if not exists public.stock_adjustments (
+  id uuid primary key,
+  barcode text not null references public.products(barcode),
+  delta integer not null check (delta <> 0),
+  reason text not null default 'opening',
+  created_at timestamptz not null default now()
+);
+
+-- Mevcut kurulumları güvenle güncellemek için yeni sütun ve kısıtlar
+-- (indeks ve trigger tanımlamalarından önce çalışmalıdır):
+alter table public.products add column if not exists purchase_price_kurus integer not null default 0 check (purchase_price_kurus >= 0);
+alter table public.products add column if not exists vat_rate integer not null default 1;
+alter table public.products add column if not exists is_weighted boolean not null default false;
+alter table public.receipts add column if not exists doc_type text not null default 'receipt' check (doc_type in ('receipt', 'invoice'));
+alter table public.receipts add column if not exists photo_url text;
+alter table public.stock_entries add column if not exists vat_rate integer not null default 1;
+alter table public.stock_entries add column if not exists expiry_date date;
+alter table public.sales add column if not exists is_cancelled boolean not null default false;
+alter table public.sales add column if not exists cancelled_at timestamptz;
+alter table public.sale_items add column if not exists is_weighted boolean not null default false;
+alter table public.sale_items add column if not exists vat_rate integer not null default 1;
+alter table public.sale_items add column if not exists vat_kurus integer not null default 0 check (vat_kurus >= 0);
+alter table public.sale_items add column if not exists returned_quantity integer not null default 0;
+
+alter table public.products drop constraint if exists products_vat_rate_check;
+alter table public.products add constraint products_vat_rate_check check (vat_rate in (0, 1, 10, 20));
+alter table public.stock_entries drop constraint if exists stock_entries_vat_rate_check;
+alter table public.stock_entries add constraint stock_entries_vat_rate_check check (vat_rate in (0, 1, 10, 20));
+alter table public.sale_items drop constraint if exists sale_items_vat_rate_check;
+alter table public.sale_items add constraint sale_items_vat_rate_check check (vat_rate in (0, 1, 10, 20));
+alter table public.sale_items drop constraint if exists sale_items_returned_quantity_check;
+alter table public.sale_items add constraint sale_items_returned_quantity_check check (returned_quantity >= 0 and returned_quantity <= quantity);
+
+-- Eski sürümde iptal edilmiş satışların returned_quantity alanını trigger'dan önce doldur (stok çift eklenmesin):
+drop trigger if exists trg_sale_items_delta on public.sale_items;
+update public.sale_items
+   set returned_quantity = quantity
+ where sale_id in (select id from public.sales where is_cancelled = true)
+   and returned_quantity < quantity;
+
 create index if not exists idx_stock_entries_barcode on public.stock_entries(barcode);
 create index if not exists idx_stock_entries_receipt on public.stock_entries(receipt_id);
 create index if not exists idx_stock_entries_expiry on public.stock_entries(expiry_date) where expiry_date is not null;
 create index if not exists idx_receipts_date on public.receipts(receipt_date desc);
+create index if not exists idx_sales_date on public.sales(sale_date desc);
+create index if not exists idx_sale_items_sale on public.sale_items(sale_id);
+create index if not exists idx_sale_items_barcode on public.sale_items(barcode);
+create index if not exists idx_stock_adjustments_barcode on public.stock_adjustments(barcode);
 
 -- Çoklu cihazda stok çakışmasını önleyen trigger:
 -- Her benzersiz (UUID) stock_entries satırı eklendiğinde stok atomik olarak artar.
@@ -80,35 +149,6 @@ for each row execute function public.apply_stock_entry_delta();
 
 -- Not: Kapalı ekip/test kullanımında hızlı başlamak için RLS kapalı bırakılabilir;
 -- üretime geçerken kendi Supabase Auth + RLS politikalarınızı eklemeniz önerilir.
-create table if not exists public.sales (
-  id uuid primary key,
-  sale_date timestamptz not null,
-  payment_method text not null check (payment_method in ('cash', 'card')),
-  subtotal_kurus integer not null check (subtotal_kurus >= 0),
-  final_total_kurus integer not null check (final_total_kurus >= 0),
-  price_adjustment_kurus integer not null default 0,
-  is_cancelled boolean not null default false,
-  cancelled_at timestamptz,
-  created_at timestamptz not null default now()
-);
-
-create table if not exists public.sale_items (
-  id uuid primary key,
-  sale_id uuid not null references public.sales(id) on delete cascade,
-  barcode text not null references public.products(barcode),
-  quantity integer not null check (quantity > 0),
-  is_weighted boolean not null default false,
-  unit_price_kurus integer not null check (unit_price_kurus >= 0),
-  line_total_kurus integer not null check (line_total_kurus >= 0),
-  vat_rate integer not null default 1 check (vat_rate in (0, 1, 10, 20)),
-  vat_kurus integer not null default 0 check (vat_kurus >= 0),
-  returned_quantity integer not null default 0 check (returned_quantity >= 0 and returned_quantity <= quantity)
-);
-
-create index if not exists idx_sales_date on public.sales(sale_date desc);
-create index if not exists idx_sale_items_sale on public.sale_items(sale_id);
-create index if not exists idx_sale_items_barcode on public.sale_items(barcode);
-
 create or replace function public.apply_sale_item_delta()
 returns trigger
 language plpgsql
@@ -179,16 +219,6 @@ create trigger trg_sales_cancel_delta
 after update of is_cancelled on public.sales
 for each row execute function public.apply_sale_cancel_delta();
 
-create table if not exists public.stock_adjustments (
-  id uuid primary key,
-  barcode text not null references public.products(barcode),
-  delta integer not null check (delta <> 0),
-  reason text not null default 'opening',
-  created_at timestamptz not null default now()
-);
-
-create index if not exists idx_stock_adjustments_barcode on public.stock_adjustments(barcode);
-
 create or replace function public.apply_stock_adjustment_delta()
 returns trigger
 language plpgsql
@@ -224,26 +254,6 @@ alter table public.stock_entries disable row level security;
 alter table public.sales disable row level security;
 alter table public.sale_items disable row level security;
 alter table public.stock_adjustments disable row level security;
-
--- Mevcut kurulumları güvenle güncellemek için (yeni sütunlar ve KDV %10 kısıtı):
-alter table public.products add column if not exists purchase_price_kurus integer not null default 0 check (purchase_price_kurus >= 0);
-alter table public.products add column if not exists vat_rate integer not null default 1;
-alter table public.products add column if not exists is_weighted boolean not null default false;
-alter table public.receipts add column if not exists doc_type text not null default 'receipt' check (doc_type in ('receipt', 'invoice'));
-alter table public.stock_entries add column if not exists vat_rate integer not null default 1;
-alter table public.stock_entries add column if not exists expiry_date date;
-alter table public.sales add column if not exists is_cancelled boolean not null default false;
-alter table public.sales add column if not exists cancelled_at timestamptz;
-alter table public.sale_items add column if not exists is_weighted boolean not null default false;
-alter table public.sale_items add column if not exists vat_rate integer not null default 1;
-alter table public.sale_items add column if not exists vat_kurus integer not null default 0 check (vat_kurus >= 0);
-
-alter table public.products drop constraint if exists products_vat_rate_check;
-alter table public.products add constraint products_vat_rate_check check (vat_rate in (0, 1, 10, 20));
-alter table public.stock_entries drop constraint if exists stock_entries_vat_rate_check;
-alter table public.stock_entries add constraint stock_entries_vat_rate_check check (vat_rate in (0, 1, 10, 20));
-alter table public.sale_items drop constraint if exists sale_items_vat_rate_check;
-alter table public.sale_items add constraint sale_items_vat_rate_check check (vat_rate in (0, 1, 10, 20));
 
 -- Veritabanını yanlışlıkla veya API üzerinden silinmekten koru:
 -- İstemci (anon/authenticated) ekleme, güncelleme ve okuma yapabilir; DELETE/TRUNCATE yasaktır.

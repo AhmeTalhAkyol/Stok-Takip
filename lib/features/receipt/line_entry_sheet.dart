@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 
 import '../../core/money.dart';
 import '../../core/scale_barcode.dart';
+import '../../core/trusted_clock.dart';
 import '../../domain/models.dart';
 import 'receipt_draft.dart';
 
@@ -228,7 +229,7 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
   }
 
   Future<void> _pickExpiryDate() async {
-    final now = DateTime.now();
+    final now = TrustedClock.now();
     final picked = await showDatePicker(
       context: context,
       initialDate: _expiryDate ?? DateTime(now.year, now.month + 6, now.day),

@@ -139,7 +139,19 @@ class ReceiptDraft extends ChangeNotifier {
   int get totalKurus => _lines.fold(0, (sum, l) => sum + l.lineTotalKurus);
   int get totalVatKurus => isInvoice ? _lines.fold(0, (sum, l) => sum + l.vatKurus) : 0;
   int get netTotalKurus => totalKurus - totalVatKurus;
-  int get totalQuantity => _lines.fold(0, (sum, l) => sum + l.quantity);
+  int get totalQuantity =>
+      _lines.where((l) => !l.isWeighted).fold(0, (sum, l) => sum + l.quantity);
+  int get totalWeightGrams =>
+      _lines.where((l) => l.isWeighted).fold(0, (sum, l) => sum + l.quantity);
+
+  String get formattedQuantitySummary {
+    final parts = <String>[
+      if (totalQuantity > 0) '$totalQuantity adet',
+      if (totalWeightGrams > 0)
+        ScaleBarcode.formatQuantity(totalWeightGrams, isWeighted: true),
+    ];
+    return parts.isEmpty ? '0 adet' : parts.join(' + ');
+  }
 
   Map<int, int> get vatBreakdown {
     if (!isInvoice) return const {};

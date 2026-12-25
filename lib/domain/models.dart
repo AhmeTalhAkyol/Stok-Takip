@@ -242,7 +242,8 @@ class ProductSearchResult {
 class ReceiptSummary {
   final Receipt receipt;
   final int lineCount;
-  final int totalQuantity;
+  final int totalQuantity; // adetli satırların toplam adedi
+  final int totalWeightGrams; // kiloluk satırların toplam gramajı
   final int computedTotalKurus;
   final int totalVatKurus;
 
@@ -250,11 +251,21 @@ class ReceiptSummary {
     required this.receipt,
     required this.lineCount,
     required this.totalQuantity,
+    this.totalWeightGrams = 0,
     required this.computedTotalKurus,
     this.totalVatKurus = 0,
   });
 
   int get differenceKurus => receipt.totalAmountKurus - computedTotalKurus;
+
+  String get formattedQuantitySummary {
+    final parts = <String>[
+      if (totalQuantity > 0) '$totalQuantity adet',
+      if (totalWeightGrams > 0)
+        ScaleBarcode.formatQuantity(totalWeightGrams, isWeighted: true),
+    ];
+    return parts.isEmpty ? '0 adet' : parts.join(' + ');
+  }
 }
 
 /// Faturalarda ödenen toplam KDV özeti (yalnızca `docType == invoice` belgeler).

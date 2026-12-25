@@ -422,7 +422,7 @@ class _ReceiptCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '${summary.lineCount} kalem  •  ${summary.totalQuantity} adet'
+                      '${summary.lineCount} kalem  •  ${summary.formattedQuantitySummary}'
                       '${r.isInvoice ? '  •  KDV: ${Money.format(summary.totalVatKurus, withSymbol: true)}' : ''}',
                       style: theme.textTheme.labelMedium,
                     ),
@@ -628,6 +628,7 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
     );
     final priceCtrl = TextEditingController(text: Money.format(e.unitPurchasePriceKurus));
     var vatRate = r.isInvoice ? e.vatRate : 0;
+    var expiryDate = e.expiryDate;
 
     final updated = await showDialog<StockEntry>(
       context: context,
@@ -695,6 +696,49 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
                         ],
                       ),
                     ],
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: InkWell(
+                            onTap: () async {
+                              final now = TrustedClock.now();
+                              final picked = await showDatePicker(
+                                context: ctx,
+                                initialDate:
+                                    expiryDate ?? DateTime(now.year, now.month + 6, now.day),
+                                firstDate: DateTime(2020),
+                                lastDate: DateTime(2100),
+                                helpText: 'Son Kullanma Tarihi (SKT)',
+                              );
+                              if (picked != null) {
+                                setDialogState(
+                                  () => expiryDate = DateTime(picked.year, picked.month, picked.day),
+                                );
+                              }
+                            },
+                            child: InputDecorator(
+                              decoration: const InputDecoration(
+                                labelText: 'SKT (opsiyonel)',
+                                prefixIcon: Icon(Icons.event_available_outlined),
+                                border: OutlineInputBorder(),
+                              ),
+                              child: Text(
+                                expiryDate == null
+                                    ? 'Belirtilmedi'
+                                    : DateFormat('dd.MM.yyyy').format(expiryDate!),
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (expiryDate != null)
+                          IconButton(
+                            tooltip: 'SKT kaldır',
+                            icon: const Icon(Icons.clear),
+                            onPressed: () => setDialogState(() => expiryDate = null),
+                          ),
+                      ],
+                    ),
                   ],
                 ),
               ),
@@ -717,6 +761,7 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
                       quantity: q,
                       unitPurchasePriceKurus: p,
                       vatRate: r.isInvoice ? vatRate : 0,
+                      expiryDate: expiryDate,
                     ),
                   );
                 },
@@ -788,7 +833,7 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              '${summary.lineCount} kalem  •  ${summary.totalQuantity} adet'
+                              '${summary.lineCount} kalem  •  ${summary.formattedQuantitySummary}'
                               '${r.isInvoice ? '' : '  •  KDV\'siz'}',
                               style: theme.textTheme.bodySmall,
                             ),

@@ -8,21 +8,25 @@ Perakende işletmeler, aktarlar ve marketler için geliştirilmiş **çevrim dı
   - Kamera (`mobile_scanner`, çevrim dışı ML Kit) ve Bluetooth HID barkod okuyucu desteği.
   - 2 kare doğrulama + 3,5 saniye sabit barkod çift okuma koruması + POS tarzı "dıt" bip sesi ve titreşim.
   - `27` / `28` / `29` önekli EAN-13 terazi etiketlerinden 7 haneli ürün anahtarını ve gramajı (`1,012 kg`) otomatik çözme.
-- **KDV Hariç Fiyatlandırma & Otomatik KDV Dökümü**
+- **KDV & Fiyatlandırma Yönetimi**
   - `%0`, `%1`, `%10`, `%20` KDV oranları desteği.
-  - Ürün kartında **KDV hariç alış ve satış fiyatı** girişi + canlı KDV dahil önizleme.
-  - Satış sepeti, ödeme onayı, gün sonu raporu ve mal kabul fiş/faturalarında **KDV hariç ara toplam**, **oran bazlı KDV kırılımı** ve **KDV dahil genel toplam**.
+  - Ürün kartında KDV hariç veya **KDV dahil satış fiyatı** girişi + otomatik KDV dönüşümü ve kâr marjı gösterimi.
+  - **Nakit satışlarda KDV muafiyeti** (gün sonu KDV toplamına yalnızca kart satışları dahil edilir), faturalarda dönemsel KDV kırılımı.
+  - **Toplu Fiyat Güncelleme** (marka/arama filtresiyle yüzde zam/indirim ve 1/5/10 ₺ yuvarlama) ve **Ürün Fiyat Geçmişi** grafiği.
 - **Satış & Kasa Yönetimi**
-  - Seri barkod okutma, nakit / kredi kartı seçimi, akıllı fiyat düzleme (`61 -> 60 ₺`, `1.535 -> 1.500 ₺`) ve hızlı indirim butonları (`-1 ₺`, `-5 ₺`, `-10 ₺`).
+  - Seri barkod okutma, isimle ürün arama, **sepet bekletme (askıya alma)**, nakit / kredi kartı seçimi, akıllı fiyat düzleme (`61 -> 60 ₺`, `1.535 -> 1.500 ₺`) ve hızlı indirim butonları (`-1 ₺`, `-5 ₺`, `-10 ₺`).
+  - **Kısmi ve tam satış iptal/iade** (iade edilen stoklar otomatik geri eklenir, raporlar güncellenir).
   - İnternet saati (`TrustedClock`) ile cihaz saatinden bağımsız doğru zaman kaydı.
-  - Özelleştirilebilir gün sonu kesim saati (varsayılan `22:00`) veya manuel **"Şimdi Gün Sonu Kapat"**, günlük / 7 günlük / aylık satış ve ürün bazında kg/adet raporları.
-- **Mal Kabul & Fiş Geçmişi**
+  - Özelleştirilebilir gün sonu kesim saati (varsayılan `22:00`) veya manuel **"Şimdi Gün Sonu Kapat"**, günlük / 7 günlük / aylık satış, ürün bazında kg/adet ve tahmini net kâr raporları.
+- **Mal Kabul, SKT & Fiş/Fatura Yönetimi**
   - Adetli ve kiloluk (terazi) ürünlerde mal kabul, otomatik taslak kaydetme (uygulama kapansa bile kaybolmaz), fiş dip toplamı doğrulama ve tek SQLite transaction ile atomik stok artışı.
+  - **Fiş/fatura fotoğrafı** ekleme (Supabase Storage senkronizasyonlu), onaylanan fiş/fatura başlık ve satır düzeltme, aylık filtreleme ve **Tedarikçi Özeti**.
+  - **SKT (Son Kullanma Tarihi) takibi**, yaklaşan/geçmiş SKT uyarıları, düşen/biten stok filtresi ve **Stok Düzeltme Geçmişi** (sayım/fire).
 - **Evrensel Excel / CSV İçe Aktarma & Tam JSON Yedekleme**
   - Çok sayfalı, çok satırlı başlıklı ve tekrar eden ara başlıklı marka/tedarikçi `.xlsx` ve `.csv` fiyat listelerini otomatik tanır.
   - Etkileşimli **Sütun Eşleştirme & Önizleme** ekranı, KDV dahil/hariç otomatik dönüştürme, Türkçe Excel uyumlu UTF-8 BOM CSV dışa aktarma ve tam veritabanı JSON yedekleme/geri yükleme.
 - **Çoklu Cihaz Uyumlu Supabase Senkronizasyonu**
-  - Çakışmasız trigger tabanlı stok modeli (`stock_entries` / `sale_items` üzerinden atomik artırım/azaltım).
+  - Çakışmasız trigger tabanlı stok modeli (`stock_entries`, `sale_items`, `stock_adjustments` üzerinden atomik artırım/azaltım) ve kirli kayıt (`is_dirty`) çakışma koruması.
   - `Range` başlığıyla 1000+ satır sayfalama ve 500'lü paket gönderimi, otomatik arka plan eşitleme ve API üzerinden silme/truncate koruması.
 - **Arayüz**
   - Material 3, açık / karanlık / sistem teması, telefon ve tablet uyumlu düzen.
@@ -64,15 +68,16 @@ flutter install
 
 ```text
 lib/
-├── core/        # Barkod doğrulama/stabilizer, dıt sesi, para/KDV, terazi, saat, tema, CSV
+├── core/        # Barkod doğrulama/stabilizer, dıt sesi, para/KDV, terazi, saat, tema, fotoğraf, CSV
 ├── data/        # SQLite (AppDatabase), repository'ler, CSV/Excel/JSON aktarımı, Supabase sync
-├── domain/      # Product, Receipt, StockEntry, Sale, SaleItem, rapor modelleri
+├── domain/      # Product, Receipt, StockEntry, Sale, SaleItem, SKT/tedarikçi/rapor modelleri
 └── features/
-    ├── product_search/  # Ürün arama, manuel ekleme/düzenleme, kamera ile arama
-    ├── sales/           # Satış sepeti, ödeme onayı, gün sonu/haftalık/aylık rapor
-    ├── receipt/         # Mal kabul başlangıç, tarama oturumu, satır girişi, fiş geçmişi
+    ├── product_search/  # Ürün arama, düzenleme, toplu fiyat güncelleme, SKT uyarıları, stok düzeltme geçmişi
+    ├── sales/           # Satış sepeti, bekletme, ödeme onayı, kısmi/tam iade, gün sonu/haftalık/aylık rapor
+    ├── receipt/         # Mal kabul başlangıç, tarama oturumu, satır girişi, fiş/fatura geçmişi, tedarikçi özeti
+    ├── price_history/   # Ürün alış fiyatı geçmişi grafiği ve kronolojik liste
     └── data_transfer/   # Excel/CSV sütun eşleştirme, JSON yedekleme, Supabase senkronizasyonu
 supabase/
-└── schema.sql   # PostgreSQL tabloları, stok trigger'ları ve silme koruması
-test/            # Birim ve widget testleri (55 test)
+└── schema.sql   # PostgreSQL tabloları, stok/iptal trigger'ları ve silme koruması
+test/            # Birim ve widget testleri (73 test)
 ```

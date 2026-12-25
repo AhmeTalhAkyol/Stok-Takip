@@ -135,4 +135,41 @@ void main() {
     expect(find.text('540,00 ₺'), findsOneWidget);
     expect(find.text('550,00 ₺'), findsOneWidget);
   });
+
+  test('adetli ve kiloluk karışık fişte miktar özeti ayrı formatlanır', () async {
+    await products.insert(const Product(
+      barcode: '2701402',
+      name: 'Biber Salçası',
+      isWeighted: true,
+    ));
+    await receipts.confirmReceipt(
+      Receipt(
+        id: 'r-mixed',
+        supplierName: 'Karma Tedarik',
+        receiptDate: DateTime(2026, 3, 1),
+        totalAmountKurus: 25000,
+      ),
+      [
+        const StockEntry(
+          id: 'e-mix-1',
+          receiptId: 'r-mixed',
+          barcode: '0001',
+          quantity: 2,
+          unitPurchasePriceKurus: 5000,
+        ),
+        const StockEntry(
+          id: 'e-mix-2',
+          receiptId: 'r-mixed',
+          barcode: '2701402',
+          quantity: 1500, // 1,500 kg
+          unitPurchasePriceKurus: 10000,
+        ),
+      ],
+    );
+
+    final summary = (await receipts.getSummaryById('r-mixed'))!;
+    expect(summary.totalQuantity, 2);
+    expect(summary.totalWeightGrams, 1500);
+    expect(summary.formattedQuantitySummary, '2 adet + 1,500 kg');
+  });
 }

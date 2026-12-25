@@ -406,6 +406,7 @@ class SaleRepository {
           {
             'subtotal_kurus': newSub,
             'final_total_kurus': newFin,
+            'price_adjustment_kurus': newFin - newSub,
             'is_dirty': 1,
           },
           where: 'id = ?',

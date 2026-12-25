@@ -71,7 +71,8 @@ class ReceiptRepository {
         r.photo_local_path,
         r.photo_url,
         COUNT(e.id) AS line_count,
-        COALESCE(SUM(e.quantity), 0) AS total_quantity,
+        COALESCE(SUM(CASE WHEN COALESCE(p.is_weighted, 0) = 0 THEN e.quantity ELSE 0 END), 0) AS total_quantity,
+        COALESCE(SUM(CASE WHEN p.is_weighted = 1 THEN e.quantity ELSE 0 END), 0) AS total_weight_grams,
         COALESCE(SUM(
           CASE WHEN p.is_weighted = 1
             THEN (e.quantity * e.unit_purchase_price_kurus + 500) / 1000
@@ -130,6 +131,7 @@ class ReceiptRepository {
         receipt: receipt,
         lineCount: m['line_count'] as int,
         totalQuantity: m['total_quantity'] as int,
+        totalWeightGrams: (m['total_weight_grams'] as num?)?.toInt() ?? 0,
         computedTotalKurus: m['computed_total_kurus'] as int,
         totalVatKurus: receipt.isInvoice ? (vatByReceiptId[receipt.id] ?? 0) : 0,
       ));
@@ -310,6 +312,7 @@ class ReceiptRepository {
           'quantity': updated.quantity,
           'unit_purchase_price_kurus': updated.unitPurchasePriceKurus,
           'vat_rate': updated.vatRate,
+          'expiry_date': StockEntry.formatDateOnly(updated.expiryDate),
           'is_dirty': 1,
         },
         where: 'id = ?',

@@ -329,4 +329,123 @@ void main() {
     expect(await sales.cancelSale('sale-partial-1'), isFalse);
     expect((await products.getByBarcode('8694000000001'))!.currentStock, 10);
   });
+
+  test('Indirimli satista kismi iade price_adjustment_kurus tutarliligini korur', () async {
+    final sales = SaleRepository(appDb);
+    await products.insert(const Product(
+      barcode: '8695000000001',
+      name: 'Büyük Ürün',
+      sellingPriceKurus: 9600,
+      currentStock: 5,
+      vatRate: 0,
+    ));
+    await products.insert(const Product(
+      barcode: '8695000000002',
+      name: 'Küçük Ürün',
+      sellingPriceKurus: 400,
+      currentStock: 5,
+      vatRate: 0,
+    ));
+
+    final saleDate = DateTime(2026, 12, 25, 15, 0);
+    await sales.recordSale(
+      Sale(
+        id: 'sale-disc-1',
+        saleDate: saleDate,
+        paymentMethod: PaymentMethod.cash,
+        subtotalKurus: 10000,
+        finalTotalKurus: 9500, // 5 TL indirim
+        priceAdjustmentKurus: -500,
+      ),
+      const [
+        SaleItem(
+          id: 'si-disc-1',
+          saleId: 'sale-disc-1',
+          barcode: '8695000000001',
+          quantity: 1,
+          isWeighted: false,
+          unitPriceKurus: 9600,
+          lineTotalKurus: 9600,
+          vatRate: 0,
+          vatKurus: 0,
+        ),
+        SaleItem(
+          id: 'si-disc-2',
+          saleId: 'sale-disc-1',
+          barcode: '8695000000002',
+          quantity: 1,
+          isWeighted: false,
+          unitPriceKurus: 400,
+          lineTotalKurus: 400,
+          vatRate: 0,
+          vatKurus: 0,
+        ),
+      ],
+    );
+
+    // 96 TL'lik ürün iade edilir -> kalan subtotal 400, final_total 0'a kıstırılır,
+    // price_adjustment_kurus = 0 - 400 = -400 olmalı (-500 değil!).
+    final res = await sales.returnSaleItems('sale-disc-1', {'si-disc-1': 1});
+    expect(res.fullyCancelled, isFalse);
+
+    final list = await sales.listSales(
+      from: DateTime(2026, 12, 25),
+      to: DateTime(2026, 12, 26),
+    );
+    final updated = list.first.sale;
+    expect(updated.subtotalKurus, 400);
+    expect(updated.finalTotalKurus, 0);
+    expect(updated.priceAdjustmentKurus, updated.finalTotalKurus - updated.subtotalKurus);
+    expect(updated.priceAdjustmentKurus, -400);
+  });
+
+  test('Onayli fis satirinda updateEntry SKT (expiry_date) gunceller ve temizler', () async {
+    await products.insert(const Product(
+      barcode: '8696000000001',
+      name: 'Krem',
+      sellingPriceKurus: 10000,
+    ));
+    await receipts.confirmReceipt(
+      Receipt(
+        id: 'r-skt-edit',
+        supplierName: 'Tedarikçi',
+        receiptDate: DateTime(2026, 12, 25),
+        totalAmountKurus: 20000,
+      ),
+      [
+        StockEntry(
+          id: 'e-skt-edit',
+          receiptId: 'r-skt-edit',
+          barcode: '8696000000001',
+          quantity: 2,
+          unitPurchasePriceKurus: 10000,
+          expiryDate: DateTime(2027, 1, 15),
+        ),
+      ],
+    );
+
+    // SKT'yi yeni bir tarihe güncelle
+    await receipts.updateEntry(StockEntry(
+      id: 'e-skt-edit',
+      receiptId: 'r-skt-edit',
+      barcode: '8696000000001',
+      quantity: 2,
+      unitPurchasePriceKurus: 10000,
+      expiryDate: DateTime(2027, 6, 30),
+    ));
+    var entries = await receipts.getEntries('r-skt-edit');
+    expect(entries.single.entry.expiryDate, DateTime(2027, 6, 30));
+
+    // SKT'yi kaldır (null)
+    await receipts.updateEntry(const StockEntry(
+      id: 'e-skt-edit',
+      receiptId: 'r-skt-edit',
+      barcode: '8696000000001',
+      quantity: 2,
+      unitPurchasePriceKurus: 10000,
+      expiryDate: null,
+    ));
+    entries = await receipts.getEntries('r-skt-edit');
+    expect(entries.single.entry.expiryDate, isNull);
+  });
 }
