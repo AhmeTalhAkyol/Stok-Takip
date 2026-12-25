@@ -12,7 +12,6 @@ Perakende işletmeler, aktarlar ve marketler için geliştirilmiş **çevrim dı
 - **KDV & Fiyatlandırma Yönetimi**
   - `%0`, `%1`, `%10`, `%20` KDV oranları desteği.
   - Ürün kartında KDV hariç veya **KDV dahil satış fiyatı** girişi + otomatik KDV dönüşümü ve kâr marjı gösterimi.
-  - **Nakit satışlarda KDV muafiyeti** (gün sonu KDV toplamına yalnızca kart satışları dahil edilir), faturalarda dönemsel KDV kırılımı.
   - **Toplu Fiyat Güncelleme** (marka/arama filtresiyle yüzde zam/indirim ve 1/5/10 ₺ yuvarlama) ve **Ürün Fiyat Geçmişi** grafiği.
 - **Satış & Kasa Yönetimi**
   - Seri barkod okutma, isimle ürün arama, **sepet bekletme (askıya alma)**, nakit / kredi kartı seçimi, akıllı fiyat düzleme (`61 -> 60 ₺`, `1.535 -> 1.500 ₺`) ve hızlı indirim butonları (`-1 ₺`, `-5 ₺`, `-10 ₺`).
