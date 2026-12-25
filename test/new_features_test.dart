@@ -448,4 +448,30 @@ void main() {
     entries = await receipts.getEntries('r-skt-edit');
     expect(entries.single.entry.expiryDate, isNull);
   });
+
+  test('Barkodsuz urun icin otomatik ic kod cakismadan sirali uretilir', () async {
+    expect(await products.nextInternalBarcode(), '200001');
+
+    await products.insert(const Product(
+      barcode: '200001',
+      name: 'Acik Ihlamur',
+      sellingPriceKurus: 5000,
+    ));
+    expect(await products.nextInternalBarcode(), '200002');
+
+    // Terazi barkodu (27...) ic kod sayacini etkilememeli
+    await products.insert(const Product(
+      barcode: '2701402',
+      name: 'Biber Salcasi',
+      sellingPriceKurus: 15000,
+      isWeighted: true,
+    ));
+    // 13 haneli 20... barkodu ic kod sayacini etkilememeli
+    await products.insert(const Product(
+      barcode: '2012345678901',
+      name: 'Uzun Barkodlu Urun',
+      sellingPriceKurus: 9000,
+    ));
+    expect(await products.nextInternalBarcode(), '200002');
+  });
 }

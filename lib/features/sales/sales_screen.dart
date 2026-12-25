@@ -225,7 +225,11 @@ class _SalesScreenState extends State<SalesScreen> {
     await _scanner.pause();
     try {
       if (!mounted) return;
-      final created = await showProductEditSheet(context, initialBarcode: rawCode);
+      final created = await showProductEditSheet(
+        context,
+        initialBarcode: rawCode,
+        onGenerateInternalBarcode: repo.nextInternalBarcode,
+      );
       if (created == null) return;
       await repo.insert(created);
       if (!mounted) return;

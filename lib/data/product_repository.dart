@@ -18,6 +18,31 @@ class ProductRepository {
     return rows.isEmpty ? null : Product.fromMap(rows.first);
   }
 
+  /// Barkodsuz ürünler için çakışmayan sıralı mağaza içi kod üretir (200001, 200002, ...).
+  /// `20` öneki GS1 mağaza içi (in-store) standardına uygundur ve 27/28/29 terazi
+  /// barkodlarıyla çakışmaz.
+  Future<String> nextInternalBarcode() async {
+    final rows = await _db.rawQuery(
+      "SELECT barcode FROM products WHERE barcode LIKE '20%'",
+    );
+    final existing = <String>{};
+    var maxNum = 200000;
+    final pattern = RegExp(r'^20\d{4}$');
+    for (final r in rows) {
+      final bc = r['barcode'] as String;
+      existing.add(bc);
+      if (pattern.hasMatch(bc)) {
+        final n = int.tryParse(bc);
+        if (n != null && n > maxNum) maxNum = n;
+      }
+    }
+    var candidate = maxNum + 1;
+    while (existing.contains('$candidate')) {
+      candidate++;
+    }
+    return '$candidate';
+  }
+
   /// Yeni ürün ekler; barkod zaten varsa hata fırlatır.
   Future<void> insert(Product product) => _db.insert(
         'products',

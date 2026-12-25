@@ -11,6 +11,7 @@ Future<Product?> showProductEditSheet(
   BuildContext context, {
   Product? product,
   String? initialBarcode,
+  Future<String> Function()? onGenerateInternalBarcode,
 }) {
   return showModalBottomSheet<Product>(
     context: context,
@@ -20,6 +21,7 @@ Future<Product?> showProductEditSheet(
     builder: (_) => ProductEditSheet(
       product: product,
       initialBarcode: initialBarcode,
+      onGenerateInternalBarcode: onGenerateInternalBarcode,
     ),
   );
 }
@@ -29,10 +31,12 @@ class ProductEditSheet extends StatefulWidget {
     super.key,
     this.product,
     this.initialBarcode,
+    this.onGenerateInternalBarcode,
   });
 
   final Product? product;
   final String? initialBarcode;
+  final Future<String> Function()? onGenerateInternalBarcode;
 
   @override
   State<ProductEditSheet> createState() => _ProductEditSheetState();
@@ -40,6 +44,7 @@ class ProductEditSheet extends StatefulWidget {
 
 class _ProductEditSheetState extends State<ProductEditSheet> {
   final _formKey = GlobalKey<FormState>();
+  final _nameFocus = FocusNode();
   late final TextEditingController _barcode;
   late final TextEditingController _name;
   late final TextEditingController _purchasePrice;
@@ -92,6 +97,7 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
 
   @override
   void dispose() {
+    _nameFocus.dispose();
     _barcode.dispose();
     _name.dispose();
     _purchasePrice.dispose();
@@ -184,10 +190,28 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
                       validator: (v) =>
                           (v == null || v.trim().isEmpty) ? 'Barkod zorunlu' : null,
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 6),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: ActionChip(
+                        avatar: const Icon(Icons.tag, size: 18),
+                        label: const Text('Barkodsuz ürün (otomatik kod üret)'),
+                        onPressed: () async {
+                          final code = await (widget.onGenerateInternalBarcode?.call() ??
+                              Future.value(
+                                '20${(DateTime.now().millisecondsSinceEpoch % 9000 + 1000)}',
+                              ));
+                          if (!mounted) return;
+                          setState(() => _barcode.text = code);
+                          _nameFocus.requestFocus();
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 8),
                   ],
                   TextFormField(
                     controller: _name,
+                    focusNode: _nameFocus,
                     autofocus: _isEdit || _barcode.text.isNotEmpty,
                     textCapitalization: TextCapitalization.sentences,
                     textInputAction: TextInputAction.next,

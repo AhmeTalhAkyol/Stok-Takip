@@ -136,6 +136,7 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
     final created = await showProductEditSheet(
       context,
       initialBarcode: RegExp(r'^\d+$').hasMatch(_query) ? _query : null,
+      onGenerateInternalBarcode: repo.nextInternalBarcode,
     );
     if (created == null) return;
     try {
