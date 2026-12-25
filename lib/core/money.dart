@@ -93,5 +93,20 @@ class Money {
     if (vatRate <= 0) return grossKurus;
     return (grossKurus * 100 + (100 + vatRate) ~/ 2) ~/ (100 + vatRate);
   }
+
+  /// Maliyet (alış) ve satış fiyatından kâr yüzdesini (1 ondalık) hesaplar.
+  /// Maliyet <= 0 veya satış <= 0 ise `null` döner.
+  static double? profitPercent(int costKurus, int sellingKurus) {
+    if (costKurus <= 0 || sellingKurus <= 0) return null;
+    return (((sellingKurus - costKurus) * 1000) / costKurus).round() / 10.0;
+  }
+
+  /// Örn: `66.7` -> `"+%66,7"`, `-10.0` -> `"-%10,0"`.
+  static String formatProfitPercent(double pct) {
+    final absStr = pct.abs().toStringAsFixed(1).replaceAll('.', ',');
+    if (pct > 0) return '+%$absStr';
+    if (pct < 0) return '-%$absStr';
+    return '%$absStr';
+  }
 }
 

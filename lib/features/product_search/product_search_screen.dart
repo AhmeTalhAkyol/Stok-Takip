@@ -353,6 +353,10 @@ class _ProductCard extends StatelessWidget {
     final p = result.product;
     final last = result.lastPurchase;
     final theme = Theme.of(context);
+    final costWithVat = last?.unitPriceKurus ?? p.purchasePriceWithVatKurus;
+    final sellWithVat = p.sellingPriceWithVatKurus;
+    final profitPct = Money.profitPercent(costWithVat, sellWithVat);
+    final profitKurus = sellWithVat - costWithVat;
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -438,6 +442,27 @@ class _ProductCard extends StatelessWidget {
                     ),
                   ],
                 ),
+              if (profitPct != null) ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Icon(
+                      profitKurus >= 0 ? Icons.trending_up : Icons.trending_down,
+                      size: 16,
+                      color: profitKurus >= 0 ? Colors.green : theme.colorScheme.error,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Kâr: ${profitKurus > 0 ? '+' : ''}${Money.format(profitKurus, withSymbol: true)}'
+                      '${p.isWeighted ? '/kg' : ''}  (${Money.formatProfitPercent(profitPct)})',
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: profitKurus >= 0 ? Colors.green : theme.colorScheme.error,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ],
           ),
         ),

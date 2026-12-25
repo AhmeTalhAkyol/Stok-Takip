@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/money.dart';
+import '../../core/receipt_photo_helper.dart';
 import '../../core/scale_barcode.dart';
 import '../../core/trusted_clock.dart';
 import '../../data/receipt_repository.dart';
@@ -236,6 +238,17 @@ class _ReceiptHistoryScreenState extends State<ReceiptHistoryScreen> {
     );
   }
 
+  Future<void> _refreshWithSync() async {
+    SupabaseSyncService? sync;
+    try {
+      sync = context.read<SupabaseSyncService>();
+    } catch (_) {}
+    if (sync != null) {
+      await sync.trySyncOnRefresh();
+    }
+    if (mounted) await _load();
+  }
+
   Widget _buildBody() {
     if (!_loading && _items.isEmpty) {
       final hasQuery = _search.text.trim().isNotEmpty;
@@ -244,15 +257,28 @@ class _ReceiptHistoryScreenState extends State<ReceiptHistoryScreen> {
         _DocFilter.invoice => 'Henüz kaydedilmiş fatura yok.',
         _DocFilter.all => 'Henüz kaydedilmiş fiş veya fatura yok.',
       };
-      return Center(
-        child: Text(
-          hasQuery ? '"${_search.text.trim()}" için kayıt bulunamadı.' : emptyMsg,
+      return RefreshIndicator(
+        onRefresh: _refreshWithSync,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: [
+            SizedBox(
+              height: 280,
+              child: Center(
+                child: Text(
+                  hasQuery ? '"${_search.text.trim()}" için kayıt bulunamadı.' : emptyMsg,
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            ),
+          ],
         ),
       );
     }
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: _refreshWithSync,
       child: ListView.separated(
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(12, 4, 12, 88),
         itemCount: _items.length,
         separatorBuilder: (_, _) => const SizedBox(height: 8),
@@ -376,7 +402,8 @@ class _ReceiptCard extends StatelessWidget {
                     const SizedBox(height: 2),
                     Text(
                       '${DateFormat('dd.MM.yyyy').format(r.receiptDate)}'
-                      '${r.receiptNo == null ? '' : '  •  No: ${r.receiptNo}'}',
+                      '${r.receiptNo == null ? '' : '  •  No: ${r.receiptNo}'}'
+                      '${r.hasPhoto ? '  •  📷' : ''}',
                       style: theme.textTheme.bodySmall,
                     ),
                     const SizedBox(height: 4),
@@ -445,6 +472,18 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
       if (updated != null) _summary = updated;
       _future = repo.getEntries(_summary.receipt.id);
     });
+  }
+
+  Future<void> _pickOrUpdatePhoto() async {
+    final repo = context.read<ReceiptRepository>();
+    final messenger = ScaffoldMessenger.of(context);
+    final saved = await ReceiptPhotoHelper.pickAndSave(context, _summary.receipt.id);
+    if (saved == null || !mounted) return;
+    await repo.updateReceiptPhoto(_summary.receipt.id, saved);
+    _changed = true;
+    await _reload();
+    _triggerAutoSync();
+    messenger.showSnackBar(const SnackBar(content: Text('Belge fotoğrafı kaydedildi.')));
   }
 
   Future<void> _editHeader() async {
@@ -702,6 +741,11 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
           title: Text('${r.docType.label}: ${r.supplierName}'),
           actions: [
             IconButton(
+              tooltip: r.hasPhoto ? 'Fotoğrafı değiştir' : 'Belge fotoğrafı ekle',
+              icon: Icon(r.hasPhoto ? Icons.photo_library_outlined : Icons.add_a_photo_outlined),
+              onPressed: _pickOrUpdatePhoto,
+            ),
+            IconButton(
               tooltip: 'Belge bilgilerini düzenle',
               icon: const Icon(Icons.edit_outlined),
               onPressed: _editHeader,
@@ -737,6 +781,19 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
                           ],
                         ),
                       ),
+                      if (r.hasPhoto) ...[
+                        const SizedBox(width: 8),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () => ReceiptPhotoHelper.showViewer(
+                            context,
+                            localPath: r.photoLocalPath,
+                            remoteUrl: r.photoUrl,
+                            title: '${r.docType.label}: ${r.supplierName}',
+                          ),
+                          child: _buildPhotoThumb(r, theme),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -871,6 +928,42 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
         ),
       ),
       ),
+    );
+  }
+
+  Widget _buildPhotoThumb(Receipt r, ThemeData theme) {
+    final localPath = r.photoLocalPath;
+    final hasLocal =
+        localPath != null && localPath.isNotEmpty && File(localPath).existsSync();
+    return Stack(
+      alignment: Alignment.bottomRight,
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: SizedBox(
+            width: 56,
+            height: 56,
+            child: hasLocal
+                ? Image.file(File(localPath), fit: BoxFit.cover)
+                : Image.network(
+                    r.photoUrl!,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => Container(
+                      color: theme.colorScheme.surfaceContainerHighest,
+                      child: const Icon(Icons.photo_outlined),
+                    ),
+                  ),
+          ),
+        ),
+        Container(
+          padding: const EdgeInsets.all(2),
+          decoration: BoxDecoration(
+            color: Colors.black54,
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: const Icon(Icons.zoom_in, size: 14, color: Colors.white),
+        ),
+      ],
     );
   }
 

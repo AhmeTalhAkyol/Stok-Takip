@@ -5,7 +5,7 @@ class AppDatabase {
   AppDatabase._(this.db);
   final Database db;
 
-  static const _version = 9;
+  static const _version = 10;
 
   /// [path] verilmezse uygulamanın veritabanı klasörü kullanılır.
   /// Testlerde [inMemoryDatabasePath] verilebilir.
@@ -59,6 +59,10 @@ class AppDatabase {
             'ALTER TABLE stock_entries ADD COLUMN is_dirty INTEGER NOT NULL DEFAULT 0',
           );
         }
+        if (oldV < 10) {
+          await db.execute('ALTER TABLE receipts ADD COLUMN photo_local_path TEXT');
+          await db.execute('ALTER TABLE receipts ADD COLUMN photo_url TEXT');
+        }
       },
     );
     return AppDatabase._(db);
@@ -89,6 +93,8 @@ class AppDatabase {
         receipt_date TEXT NOT NULL,
         total_amount_kurus INTEGER NOT NULL,
         doc_type TEXT NOT NULL DEFAULT 'receipt',
+        photo_local_path TEXT,
+        photo_url TEXT,
         is_dirty INTEGER NOT NULL DEFAULT 0
       )''');
 

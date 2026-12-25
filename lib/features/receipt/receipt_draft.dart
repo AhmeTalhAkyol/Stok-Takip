@@ -56,6 +56,7 @@ class ReceiptDraft extends ChangeNotifier {
     required this.receiptDate,
     this.receiptNo,
     this.docType = ReceiptType.receipt,
+    this.photoLocalPath,
     String? id,
   }) : id = id ?? const Uuid().v4();
 
@@ -67,6 +68,7 @@ class ReceiptDraft extends ChangeNotifier {
         'receiptDate': receiptDate.toIso8601String(),
         'receiptNo': receiptNo,
         'docType': docType.dbValue,
+        'photoLocalPath': photoLocalPath,
         'lines': _lines.map((l) => l.toJson()).toList(),
       };
 
@@ -77,6 +79,7 @@ class ReceiptDraft extends ChangeNotifier {
       receiptDate: DateTime.parse(j['receiptDate'] as String),
       receiptNo: j['receiptNo'] as String?,
       docType: ReceiptType.fromDb(j['docType'] as String?),
+      photoLocalPath: j['photoLocalPath'] as String?,
     );
     for (final l in (j['lines'] as List)) {
       d._lines.add(DraftLine.fromJson(Map<String, dynamic>.from(l as Map)));
@@ -94,6 +97,7 @@ class ReceiptDraft extends ChangeNotifier {
       receiptDate: receiptDate,
       totalAmountKurus: totalAmountKurus,
       docType: docType,
+      photoLocalPath: photoLocalPath,
     );
     final entries = [
       for (final l in _lines)
@@ -114,6 +118,12 @@ class ReceiptDraft extends ChangeNotifier {
   final DateTime receiptDate;
   final String? receiptNo;
   final ReceiptType docType;
+  String? photoLocalPath;
+
+  void setPhotoLocalPath(String? path) {
+    photoLocalPath = path;
+    notifyListeners();
+  }
 
   final List<DraftLine> _lines = [];
   List<DraftLine> get lines => List.unmodifiable(_lines);

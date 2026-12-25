@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../core/trusted_clock.dart';
 import '../data/app_database.dart';
 import '../data/supabase_sync_service.dart';
+import 'price_history/price_history_screen.dart';
 import 'product_search/product_search_screen.dart';
 import 'receipt/receipt_history_screen.dart';
 import 'receipt/receipt_start_screen.dart';
@@ -22,6 +23,7 @@ class _HomeScreenState extends State<HomeScreen> {
   int _index = 0;
   int _searchRefreshTick = 0;
   int _historyRefreshTick = 0;
+  int _priceHistoryRefreshTick = 0;
   int _clockSyncTick = 0;
   Timer? _syncTimer;
 
@@ -51,16 +53,18 @@ class _HomeScreenState extends State<HomeScreen> {
         if (res != null) {
           _searchRefreshTick++;
           _historyRefreshTick++;
+          _priceHistoryRefreshTick++;
         }
       });
     }
   }
 
   static const _destinations = [
-    NavigationDestination(icon: Icon(Icons.search), label: 'Ürün Arama'),
+    NavigationDestination(icon: Icon(Icons.search), label: 'Ürünler'),
     NavigationDestination(icon: Icon(Icons.point_of_sale), label: 'Satış'),
     NavigationDestination(icon: Icon(Icons.inventory_2_outlined), label: 'Mal Kabul'),
-    NavigationDestination(icon: Icon(Icons.receipt_long), label: 'Fiş / Fatura'),
+    NavigationDestination(icon: Icon(Icons.receipt_long), label: 'Fiş/Fatura'),
+    NavigationDestination(icon: Icon(Icons.show_chart), label: 'Fiyatlar'),
   ];
 
   void _selectTab(int i) {
@@ -68,6 +72,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _index = i;
       if (i == 0) _searchRefreshTick++;
       if (i == 3) _historyRefreshTick++;
+      if (i == 4) _priceHistoryRefreshTick++;
     });
   }
 
@@ -78,6 +83,7 @@ class _HomeScreenState extends State<HomeScreen> {
       SalesScreen(isActive: _index == 1),
       ReceiptStartScreen(clockSyncTick: _clockSyncTick),
       ReceiptHistoryScreen(refreshTick: _historyRefreshTick),
+      PriceHistoryScreen(refreshTick: _priceHistoryRefreshTick),
     ];
     final wide = MediaQuery.sizeOf(context).width >= 700;
     return Scaffold(

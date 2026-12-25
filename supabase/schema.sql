@@ -21,6 +21,7 @@ create table if not exists public.receipts (
   receipt_date timestamptz not null,
   total_amount_kurus integer not null check (total_amount_kurus >= 0),
   doc_type text not null default 'receipt' check (doc_type in ('receipt', 'invoice')),
+  photo_url text,
   created_at timestamptz not null default now()
 );
 

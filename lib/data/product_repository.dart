@@ -54,6 +54,42 @@ class ProductRepository {
     );
   }
 
+  /// Ürünün tüm geçmiş alış fiyatlarını eskiden yeniye kronolojik döndürür.
+  /// Her satır kendi fiş/fatura anındaki sabit alış fiyatını korur.
+  Future<List<PurchaseHistoryPoint>> purchaseHistory(String barcode) async {
+    final rows = await _db.rawQuery('''
+      SELECT
+        r.id AS receipt_id,
+        r.receipt_date AS receipt_date,
+        r.supplier_name AS supplier_name,
+        r.receipt_no AS receipt_no,
+        r.doc_type AS doc_type,
+        e.quantity AS quantity,
+        e.unit_purchase_price_kurus AS unit_price,
+        e.vat_rate AS vat_rate,
+        COALESCE(p.is_weighted, 0) AS is_weighted
+      FROM stock_entries e
+      JOIN receipts r ON r.id = e.receipt_id
+      LEFT JOIN products p ON p.barcode = e.barcode
+      WHERE e.barcode = ?
+      ORDER BY r.receipt_date ASC, e.rowid ASC
+    ''', [barcode]);
+    return [
+      for (final r in rows)
+        PurchaseHistoryPoint(
+          receiptId: r['receipt_id'] as String,
+          date: DateTime.parse(r['receipt_date'] as String).toLocal(),
+          supplierName: r['supplier_name'] as String,
+          receiptNo: r['receipt_no'] as String?,
+          docType: ReceiptType.fromDb(r['doc_type'] as String?),
+          quantity: (r['quantity'] as num).toInt(),
+          unitPriceKurus: (r['unit_price'] as num).toInt(),
+          vatRate: (r['vat_rate'] as num?)?.toInt() ?? 1,
+          isWeighted: ((r['is_weighted'] as int?) ?? 0) == 1,
+        ),
+    ];
+  }
+
   /// Ad (içeren) veya barkod (içeren) ile arama. Tam barkod eşleşmesi öne çıkar.
   Future<List<ProductSearchResult>> search(String query, {int limit = 50}) async {
     final q = query.trim();

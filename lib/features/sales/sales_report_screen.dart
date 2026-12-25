@@ -369,6 +369,39 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
                                       : null,
                                   bold: true,
                                 ),
+                                if (s.totalCostKurus > 0) ...[
+                                  const Divider(height: 20),
+                                  _row(
+                                    'Toplam maliyet (alış)',
+                                    Money.format(s.totalCostKurus, withSymbol: true),
+                                  ),
+                                  Builder(
+                                    builder: (_) {
+                                      final profit = s.estimatedProfitKurus;
+                                      final pct = Money.profitPercent(
+                                        s.totalCostKurus,
+                                        s.costedRevenueKurus + s.totalAdjustmentKurus,
+                                      );
+                                      return _row(
+                                        'Tahmini Net Kâr',
+                                        '${profit > 0 ? '+' : ''}${Money.format(profit, withSymbol: true)}'
+                                        '${pct == null ? '' : ' (${Money.formatProfitPercent(pct)})'}',
+                                        color: profit >= 0
+                                            ? Colors.green
+                                            : theme.colorScheme.error,
+                                        bold: true,
+                                      );
+                                    },
+                                  ),
+                                  if (s.uncostedItemCount > 0)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 4),
+                                      child: Text(
+                                        'Not: ${s.uncostedItemCount} satırda alış fiyatı girilmediği için kâr hesabına dahil edilmedi.',
+                                        style: theme.textTheme.bodySmall,
+                                      ),
+                                    ),
+                                ],
                               ],
                             ),
                           ),
@@ -407,6 +440,16 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
                                       Money.format(item.totalRevenueKurus, withSymbol: true),
                                       style: theme.textTheme.bodySmall,
                                     ),
+                                    if (item.totalCostKurus > 0)
+                                      Text(
+                                        'Kâr: ${item.profitKurus > 0 ? '+' : ''}'
+                                        '${Money.format(item.profitKurus, withSymbol: true)}',
+                                        style: theme.textTheme.labelSmall?.copyWith(
+                                          color: item.profitKurus >= 0
+                                              ? Colors.green
+                                              : theme.colorScheme.error,
+                                        ),
+                                      ),
                                   ],
                                 ),
                               ),

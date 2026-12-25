@@ -1,3 +1,5 @@
+import '../core/money.dart';
+import '../core/scale_barcode.dart';
 import '../domain/models.dart';
 import 'app_database.dart';
 
@@ -116,15 +118,36 @@ class SaleRepository {
         si.quantity,
         si.line_total_kurus,
         si.vat_rate,
-        si.vat_kurus
+        si.vat_kurus,
+        p.purchase_price_kurus AS prod_purchase_net,
+        p.vat_rate AS prod_vat_rate
       FROM sale_items si
       JOIN sales s ON s.id = si.sale_id
       JOIN products p ON p.barcode = si.barcode
       WHERE s.sale_date >= ? AND s.sale_date < ?
     ''', [sqlFrom, sqlTo]);
 
-    final byKey = <(String, String, bool), (int qty, int rev)>{};
+    // Her ürünün en son mal kabul alış fiyatını (KDV dahil) tek sorguda al.
+    final lastCostRows = await _appDb.db.rawQuery('''
+      SELECT e.barcode, e.unit_purchase_price_kurus
+      FROM stock_entries e
+      JOIN receipts r ON r.id = e.receipt_id
+      ORDER BY r.receipt_date DESC, e.rowid DESC
+    ''');
+    final latestReceiptCostByBarcode = <String, int>{};
+    for (final c in lastCostRows) {
+      final bc = c['barcode'] as String;
+      latestReceiptCostByBarcode.putIfAbsent(
+        bc,
+        () => (c['unit_purchase_price_kurus'] as num).toInt(),
+      );
+    }
+
+    final byKey = <(String, String, bool), (int qty, int rev, int cost)>{};
     var totalVatKurus = 0;
+    var totalCostKurus = 0;
+    var costedRevenueKurus = 0;
+    var uncostedItemCount = 0;
     final vatByRate = <int, int>{};
     for (final r in itemRows) {
       if (!matchingIds.contains(r['sale_id'] as String)) continue;
@@ -134,16 +157,30 @@ class SaleRepository {
       if (vatKurus > 0) {
         vatByRate[vatRate] = (vatByRate[vatRate] ?? 0) + vatKurus;
       }
-      final key = (
-        r['barcode'] as String,
-        r['product_name'] as String,
-        ((r['is_weighted'] as int?) ?? 0) == 1,
-      );
-      final prev = byKey[key] ?? (0, 0);
-      byKey[key] = (
-        prev.$1 + (r['quantity'] as num).toInt(),
-        prev.$2 + (r['line_total_kurus'] as num).toInt(),
-      );
+      final barcode = r['barcode'] as String;
+      final isWeighted = ((r['is_weighted'] as int?) ?? 0) == 1;
+      final qty = (r['quantity'] as num).toInt();
+      final rev = (r['line_total_kurus'] as num).toInt();
+
+      final prodPurchaseNet = (r['prod_purchase_net'] as num?)?.toInt() ?? 0;
+      final prodVat = (r['prod_vat_rate'] as num?)?.toInt() ?? 1;
+      final unitCostGross = latestReceiptCostByBarcode[barcode] ??
+          (prodPurchaseNet > 0 ? Money.addVat(prodPurchaseNet, prodVat) : 0);
+
+      var lineCost = 0;
+      if (unitCostGross > 0) {
+        lineCost = isWeighted
+            ? ScaleBarcode.lineTotalKurus(qty, unitCostGross)
+            : qty * unitCostGross;
+        totalCostKurus += lineCost;
+        costedRevenueKurus += rev;
+      } else {
+        uncostedItemCount++;
+      }
+
+      final key = (barcode, r['product_name'] as String, isWeighted);
+      final prev = byKey[key] ?? (0, 0, 0);
+      byKey[key] = (prev.$1 + qty, prev.$2 + rev, prev.$3 + lineCost);
     }
 
     final byProduct = [
@@ -154,6 +191,7 @@ class SaleRepository {
           isWeighted: e.key.$3,
           totalQuantity: e.value.$1,
           totalRevenueKurus: e.value.$2,
+          totalCostKurus: e.value.$3,
         ),
     ]..sort((a, b) {
         final revCmp = b.totalRevenueKurus.compareTo(a.totalRevenueKurus);
@@ -171,6 +209,9 @@ class SaleRepository {
       cardTotalKurus: cardTotalKurus,
       totalVatKurus: totalVatKurus,
       vatByRate: vatByRate,
+      totalCostKurus: totalCostKurus,
+      costedRevenueKurus: costedRevenueKurus,
+      uncostedItemCount: uncostedItemCount,
       byProduct: byProduct,
     );
   }

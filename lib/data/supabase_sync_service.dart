@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -365,16 +366,51 @@ class SupabaseSyncService extends ChangeNotifier {
     }
 
     if (receipts.isNotEmpty) {
-      final cleanReceipts = [for (final r in receipts) if (((r['is_dirty'] as int?) ?? 0) == 0) r];
-      final dirtyReceipts = [for (final r in receipts) if (((r['is_dirty'] as int?) ?? 0) == 1) r];
-      Map<String, Object?> mapReceipt(Map<String, Object?> r) => {
-            'id': r['id'],
-            'supplier_name': r['supplier_name'],
-            'receipt_no': r['receipt_no'],
-            'receipt_date': DateTime.parse(r['receipt_date'] as String).toUtc().toIso8601String(),
-            'total_amount_kurus': r['total_amount_kurus'],
-            'doc_type': (r['doc_type'] as String?) ?? 'receipt',
-          };
+      // Yerel fotoğrafı olup henüz buluta yüklenmemiş fiş/faturaları Supabase Storage'a yükle.
+      final uploadedUrls = <String, String>{};
+      for (final r in receipts) {
+        final id = r['id'] as String;
+        final localPath = r['photo_local_path'] as String?;
+        final existingUrl = r['photo_url'] as String?;
+        if (localPath != null &&
+            localPath.isNotEmpty &&
+            (existingUrl == null || existingUrl.isEmpty)) {
+          final file = File(localPath);
+          if (file.existsSync()) {
+            final url = await _uploadReceiptPhoto(config, id, file);
+            if (url != null) {
+              uploadedUrls[id] = url;
+              await _appDb.db.update(
+                'receipts',
+                {'photo_url': url, 'is_dirty': 1},
+                where: 'id = ?',
+                whereArgs: [id],
+              );
+            }
+          }
+        }
+      }
+
+      final cleanReceipts = [
+        for (final r in receipts)
+          if (((r['is_dirty'] as int?) ?? 0) == 0 && !uploadedUrls.containsKey(r['id'])) r
+      ];
+      final dirtyReceipts = [
+        for (final r in receipts)
+          if (((r['is_dirty'] as int?) ?? 0) == 1 || uploadedUrls.containsKey(r['id'])) r
+      ];
+      Map<String, Object?> mapReceipt(Map<String, Object?> r) {
+        final id = r['id'] as String;
+        return {
+          'id': id,
+          'supplier_name': r['supplier_name'],
+          'receipt_no': r['receipt_no'],
+          'receipt_date': DateTime.parse(r['receipt_date'] as String).toUtc().toIso8601String(),
+          'total_amount_kurus': r['total_amount_kurus'],
+          'doc_type': (r['doc_type'] as String?) ?? 'receipt',
+          'photo_url': uploadedUrls[id] ?? r['photo_url'],
+        };
+      }
       if (cleanReceipts.isNotEmpty) {
         await _postRows(
           config,
@@ -538,7 +574,7 @@ class SupabaseSyncService extends ChangeNotifier {
     );
     final receipts = await _fetchTable(
       config,
-      'receipts?select=id,supplier_name,receipt_no,receipt_date,total_amount_kurus,doc_type&order=id.asc',
+      'receipts?select=id,supplier_name,receipt_no,receipt_date,total_amount_kurus,doc_type,photo_url&order=id.asc',
     );
     final entries = await _fetchTable(
       config,
@@ -607,6 +643,14 @@ class SupabaseSyncService extends ChangeNotifier {
 
       final dirtyReceiptRows = await txn.query('receipts', columns: ['id'], where: 'is_dirty = 1');
       final dirtyReceiptIds = {for (final r in dirtyReceiptRows) r['id'] as String};
+      final localPhotoRows = await txn.query(
+        'receipts',
+        columns: ['id', 'photo_local_path'],
+        where: 'photo_local_path IS NOT NULL',
+      );
+      final localPhotos = {
+        for (final r in localPhotoRows) r['id'] as String: r['photo_local_path'] as String?,
+      };
       for (final r in receipts) {
         final id = r['id'] as String;
         if (dirtyReceiptIds.contains(id)) continue;
@@ -619,6 +663,8 @@ class SupabaseSyncService extends ChangeNotifier {
             'receipt_date': DateTime.parse(r['receipt_date'] as String).toLocal().toIso8601String(),
             'total_amount_kurus': (r['total_amount_kurus'] as num).toInt(),
             'doc_type': (r['doc_type'] as String?) ?? 'receipt',
+            'photo_local_path': localPhotos[id],
+            'photo_url': r['photo_url'] as String?,
             'is_dirty': 0,
           },
           conflictAlgorithm: ConflictAlgorithm.replace,
@@ -738,5 +784,33 @@ class SupabaseSyncService extends ChangeNotifier {
     }
 
     return all;
+  }
+
+  /// Fiş/fatura fotoğrafını Supabase Storage (`receipt-photos` bucket) üzerine yükler.
+  /// Başarılı olursa herkese açık okuma URL'sini, hata olursa `null` döndürür (senkronu bozmaz).
+  Future<String?> _uploadReceiptPhoto(
+    SupabaseConfig config,
+    String receiptId,
+    File file,
+  ) async {
+    try {
+      final bytes = await file.readAsBytes();
+      final objectPath = '$receiptId.jpg';
+      final uri = Uri.parse('${config.normalizedUrl}/storage/v1/object/receipt-photos/$objectPath');
+      final resp = await _client.post(
+        uri,
+        headers: {
+          'apikey': config.anonKey.trim(),
+          'Authorization': 'Bearer ${config.anonKey.trim()}',
+          'Content-Type': 'image/jpeg',
+          'x-upsert': 'true',
+        },
+        body: bytes,
+      );
+      if (resp.statusCode >= 200 && resp.statusCode < 300) {
+        return '${config.normalizedUrl}/storage/v1/object/public/receipt-photos/$objectPath';
+      }
+    } catch (_) {}
+    return null;
   }
 }

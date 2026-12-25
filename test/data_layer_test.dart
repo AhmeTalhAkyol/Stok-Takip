@@ -28,6 +28,11 @@ void main() {
       expect(Money.unitFromTotal(1000, 3), 333);
       expect(Money.unitFromTotal(1001, 2), 501);
       expect(Money.lineTotal(12, 1999), 23988);
+      expect(Money.profitPercent(10000, 15000), 50.0);
+      expect(Money.formatProfitPercent(50.0), '+%50,0');
+      expect(Money.profitPercent(10000, 9000), -10.0);
+      expect(Money.formatProfitPercent(-10.0), '-%10,0');
+      expect(Money.profitPercent(0, 15000), isNull);
     });
   });
 

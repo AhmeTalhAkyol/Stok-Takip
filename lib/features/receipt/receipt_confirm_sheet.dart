@@ -1,8 +1,11 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/money.dart';
+import '../../core/receipt_photo_helper.dart';
 import 'receipt_draft.dart';
 
 /// Fiş onay paneli. Kullanıcı fişin dip toplamını girer; hesaplanan toplamla
@@ -138,6 +141,8 @@ class _ReceiptConfirmSheetState extends State<ReceiptConfirmSheet> {
                     onChanged: (v) => setState(() => _acceptDifference = v ?? false),
                     title: const Text('Farkı kontrol ettim, yine de kaydet'),
                   ),
+                const SizedBox(height: 8),
+                _buildPhotoSection(theme, draft),
                 const SizedBox(height: 12),
                 Row(
                   children: [
@@ -162,6 +167,61 @@ class _ReceiptConfirmSheetState extends State<ReceiptConfirmSheet> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildPhotoSection(ThemeData theme, ReceiptDraft draft) {
+    final path = draft.photoLocalPath;
+    final hasFile = path != null && path.isNotEmpty && File(path).existsSync();
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        border: Border.all(color: theme.colorScheme.outlineVariant),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        children: [
+          if (hasFile)
+            GestureDetector(
+              onTap: () => ReceiptPhotoHelper.showViewer(
+                context,
+                localPath: path,
+                title: '${draft.docType.label} Fotoğrafı',
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: Image.file(File(path), width: 48, height: 48, fit: BoxFit.cover),
+              ),
+            )
+          else
+            Icon(Icons.photo_camera_outlined, color: theme.colorScheme.onSurfaceVariant),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              hasFile
+                  ? '${draft.docType.label} fotoğrafı eklendi'
+                  : '${draft.docType.label} fotoğrafı (opsiyonel)',
+              style: theme.textTheme.bodyMedium,
+            ),
+          ),
+          if (hasFile)
+            IconButton(
+              tooltip: 'Fotoğrafı kaldır',
+              icon: const Icon(Icons.close, size: 20),
+              onPressed: () => setState(() => draft.setPhotoLocalPath(null)),
+            ),
+          TextButton.icon(
+            onPressed: () async {
+              final saved = await ReceiptPhotoHelper.pickAndSave(context, draft.id);
+              if (saved != null && mounted) {
+                setState(() => draft.setPhotoLocalPath(saved));
+              }
+            },
+            icon: Icon(hasFile ? Icons.refresh : Icons.add_a_photo_outlined, size: 18),
+            label: Text(hasFile ? 'Değiştir' : 'Ekle'),
+          ),
+        ],
       ),
     );
   }

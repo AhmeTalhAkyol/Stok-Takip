@@ -73,6 +73,8 @@ class Receipt {
   final DateTime receiptDate;
   final int totalAmountKurus;
   final ReceiptType docType;
+  final String? photoLocalPath;
+  final String? photoUrl;
 
   const Receipt({
     required this.id,
@@ -81,9 +83,14 @@ class Receipt {
     required this.receiptDate,
     required this.totalAmountKurus,
     this.docType = ReceiptType.receipt,
+    this.photoLocalPath,
+    this.photoUrl,
   });
 
   bool get isInvoice => docType == ReceiptType.invoice;
+  bool get hasPhoto =>
+      (photoLocalPath != null && photoLocalPath!.isNotEmpty) ||
+      (photoUrl != null && photoUrl!.isNotEmpty);
 
   factory Receipt.fromMap(Map<String, Object?> m) => Receipt(
         id: m['id'] as String,
@@ -92,6 +99,8 @@ class Receipt {
         receiptDate: DateTime.parse(m['receipt_date'] as String).toLocal(),
         totalAmountKurus: m['total_amount_kurus'] as int,
         docType: ReceiptType.fromDb(m['doc_type'] as String?),
+        photoLocalPath: m['photo_local_path'] as String?,
+        photoUrl: m['photo_url'] as String?,
       );
 
   Map<String, Object?> toMap() => {
@@ -101,6 +110,8 @@ class Receipt {
         'receipt_date': receiptDate.toIso8601String(),
         'total_amount_kurus': totalAmountKurus,
         'doc_type': docType.dbValue,
+        'photo_local_path': photoLocalPath,
+        'photo_url': photoUrl,
       };
 }
 
@@ -155,6 +166,31 @@ class LastPurchase {
   final int quantity;
   final int unitPriceKurus;
   const LastPurchase(this.date, this.quantity, this.unitPriceKurus);
+}
+
+/// Ürün fiyat geçmişi grafiği ve listesi için tek bir tarihsel alış kaydı.
+class PurchaseHistoryPoint {
+  final String receiptId;
+  final DateTime date;
+  final String supplierName;
+  final String? receiptNo;
+  final ReceiptType docType;
+  final int quantity;
+  final int unitPriceKurus; // o günkü sabit KDV dahil birim/kg alış fiyatı
+  final int vatRate;
+  final bool isWeighted;
+
+  const PurchaseHistoryPoint({
+    required this.receiptId,
+    required this.date,
+    required this.supplierName,
+    this.receiptNo,
+    required this.docType,
+    required this.quantity,
+    required this.unitPriceKurus,
+    required this.vatRate,
+    required this.isWeighted,
+  });
 }
 
 /// Arama sonucu: ürün + son alış bilgisi.
@@ -315,6 +351,7 @@ class ProductSalesSummary {
   final bool isWeighted;
   final int totalQuantity; // adet veya gram
   final int totalRevenueKurus;
+  final int totalCostKurus;
 
   const ProductSalesSummary({
     required this.barcode,
@@ -322,7 +359,10 @@ class ProductSalesSummary {
     required this.isWeighted,
     required this.totalQuantity,
     required this.totalRevenueKurus,
+    this.totalCostKurus = 0,
   });
+
+  int get profitKurus => totalCostKurus > 0 ? totalRevenueKurus - totalCostKurus : 0;
 }
 
 class SalesReportSummary {
@@ -335,6 +375,9 @@ class SalesReportSummary {
   final int cardTotalKurus;
   final int totalVatKurus;
   final Map<int, int> vatByRate; // KDV oranı -> kuruş toplamı
+  final int totalCostKurus;
+  final int costedRevenueKurus;
+  final int uncostedItemCount;
   final List<ProductSalesSummary> byProduct;
 
   const SalesReportSummary({
@@ -347,8 +390,15 @@ class SalesReportSummary {
     required this.cardTotalKurus,
     this.totalVatKurus = 0,
     this.vatByRate = const {},
+    this.totalCostKurus = 0,
+    this.costedRevenueKurus = 0,
+    this.uncostedItemCount = 0,
     required this.byProduct,
   });
 
   int get netSubtotalKurus => subtotalKurus - totalVatKurus;
+
+  /// Alış fiyatı bilinen satırların (kasa düzleme/indirim farkı düşülerek) tahmini net kârı.
+  int get estimatedProfitKurus =>
+      costedRevenueKurus > 0 ? (costedRevenueKurus + totalAdjustmentKurus) - totalCostKurus : 0;
 }

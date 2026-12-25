@@ -1,6 +1,7 @@
 import '../core/money.dart';
 import '../core/scale_barcode.dart';
 import '../core/text_fold.dart';
+import '../core/trusted_clock.dart';
 import '../domain/models.dart';
 import 'app_database.dart';
 
@@ -8,19 +9,38 @@ class ReceiptRepository {
   ReceiptRepository(this._appDb);
   final AppDatabase _appDb;
 
-  /// Fişi, satırlarını ve stok güncellemelerini TEK transaction içinde kaydeder.
+  /// Fişi, satırlarını ve stok + güncel alış fiyatı güncellemelerini TEK transaction içinde kaydeder.
+  /// Eski `stock_entries` satırları asla değişmez; geçmiş alış fiyatları sabit kalır.
   /// Herhangi bir adım başarısız olursa hepsi geri alınır.
   Future<void> confirmReceipt(Receipt receipt, List<StockEntry> entries) async {
     if (entries.isEmpty) {
       throw ArgumentError('Fişte en az bir satır olmalı.');
     }
+    final nowUtc = TrustedClock.now().toUtc().toIso8601String();
     await _appDb.db.transaction((txn) async {
       await txn.insert('receipts', receipt.toMap());
       for (final e in entries) {
         await txn.insert('stock_entries', e.toMap());
+        final prodRows = await txn.query(
+          'products',
+          columns: ['vat_rate'],
+          where: 'barcode = ?',
+          whereArgs: [e.barcode],
+        );
+        if (prodRows.isEmpty) {
+          throw StateError('Ürün bulunamadı: ${e.barcode}');
+        }
+        final productVat = (prodRows.first['vat_rate'] as num?)?.toInt() ?? 1;
+        final effectiveVat = receipt.isInvoice ? e.vatRate : productVat;
+        final netPurchaseKurus = Money.netFromGross(e.unitPurchasePriceKurus, effectiveVat);
         final updated = await txn.rawUpdate(
-          'UPDATE products SET current_stock = current_stock + ? WHERE barcode = ?',
-          [e.quantity, e.barcode],
+          '''UPDATE products
+             SET current_stock = current_stock + ?,
+                 purchase_price_kurus = CASE WHEN ? > 0 THEN ? ELSE purchase_price_kurus END,
+                 updated_at = ?,
+                 is_dirty = 1
+             WHERE barcode = ?''',
+          [e.quantity, netPurchaseKurus, netPurchaseKurus, nowUtc, e.barcode],
         );
         if (updated != 1) {
           throw StateError('Ürün bulunamadı: ${e.barcode}');
@@ -48,6 +68,8 @@ class ReceiptRepository {
         r.receipt_date,
         r.total_amount_kurus,
         r.doc_type,
+        r.photo_local_path,
+        r.photo_url,
         COUNT(e.id) AS line_count,
         COALESCE(SUM(e.quantity), 0) AS total_quantity,
         COALESCE(SUM(
@@ -217,6 +239,20 @@ class ReceiptRepository {
           isWeighted: ((m['is_weighted'] as int?) ?? 0) == 1,
         ),
     ];
+  }
+
+  /// Onaylanmış fiş/faturanın fotoğrafını günceller (veya kaldırır) ve senkronizasyona işaretler.
+  Future<void> updateReceiptPhoto(String receiptId, String? localPath) async {
+    await _appDb.db.update(
+      'receipts',
+      {
+        'photo_local_path': localPath,
+        'photo_url': null,
+        'is_dirty': 1,
+      },
+      where: 'id = ?',
+      whereArgs: [receiptId],
+    );
   }
 
   /// Onaylanmış fiş/faturanın başlık bilgilerini (tedarikçi, tarih, no, tür, dip toplam) günceller.
