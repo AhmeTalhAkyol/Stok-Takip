@@ -51,8 +51,10 @@ class ReceiptPhotoHelper {
       await photosDir.create(recursive: true);
     }
     final destPath = p.join(photosDir.path, '$receiptId.jpg');
+    final file = File(destPath);
     final bytes = await picked.readAsBytes();
-    await File(destPath).writeAsBytes(bytes, flush: true);
+    await file.writeAsBytes(bytes, flush: true);
+    await FileImage(file).evict();
     return destPath;
   }
 

@@ -234,6 +234,7 @@ class ProductPriceHistoryDetailScreen extends StatefulWidget {
 }
 
 class _ProductPriceHistoryDetailScreenState extends State<ProductPriceHistoryDetailScreen> {
+  late Product _product = widget.product;
   List<PurchaseHistoryPoint> _history = [];
   bool _loading = true;
 
@@ -246,9 +247,11 @@ class _ProductPriceHistoryDetailScreenState extends State<ProductPriceHistoryDet
   Future<void> _load() async {
     final repo = context.read<ProductRepository>();
     setState(() => _loading = true);
-    final list = await repo.purchaseHistory(widget.product.barcode);
+    final fresh = await repo.getByBarcode(_product.barcode);
+    final list = await repo.purchaseHistory(_product.barcode);
     if (!mounted) return;
     setState(() {
+      if (fresh != null) _product = fresh;
       _history = list;
       _loading = false;
     });
@@ -267,7 +270,7 @@ class _ProductPriceHistoryDetailScreenState extends State<ProductPriceHistoryDet
 
   @override
   Widget build(BuildContext context) {
-    final p = widget.product;
+    final p = _product;
     final theme = Theme.of(context);
     final unitSuffix = p.isWeighted ? '/kg' : '';
 
