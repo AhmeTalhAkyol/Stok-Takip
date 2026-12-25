@@ -8,6 +8,7 @@ Perakende işletmeler, aktarlar ve marketler için geliştirilmiş **çevrim dı
   - Kamera (`mobile_scanner`, çevrim dışı ML Kit) ve Bluetooth HID barkod okuyucu desteği.
   - 2 kare doğrulama + 3,5 saniye sabit barkod çift okuma koruması + POS tarzı "dıt" bip sesi ve titreşim.
   - `27` / `28` / `29` önekli EAN-13 terazi etiketlerinden 7 haneli ürün anahtarını ve gramajı (`1,012 kg`) otomatik çözme.
+  - **Barkodsuz ürün desteği:** Yeni ürün eklerken tek tıkla çakışmayan sıralı mağaza içi kod (`200001`, `200002`, ...) üretme.
 - **KDV & Fiyatlandırma Yönetimi**
   - `%0`, `%1`, `%10`, `%20` KDV oranları desteği.
   - Ürün kartında KDV hariç veya **KDV dahil satış fiyatı** girişi + otomatik KDV dönüşümü ve kâr marjı gösterimi.
@@ -79,5 +80,5 @@ lib/
     └── data_transfer/   # Excel/CSV sütun eşleştirme, JSON yedekleme, Supabase senkronizasyonu
 supabase/
 └── schema.sql   # PostgreSQL tabloları, stok/iptal trigger'ları ve silme koruması
-test/            # Birim ve widget testleri (73 test)
+test/            # Birim ve widget testleri (74 test)
 ```
