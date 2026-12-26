@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -443,5 +444,167 @@ void main() {
     expect(summary!.receipt.supplierName, 'Tedarikçi Yeni');
     expect(summary.computedTotalKurus, 7700);
     expect(summary.differenceKurus, 0);
+  });
+
+  test('opsiyonel tablolarda 500/ağ hatası yutulmaz; sync iptal olur ve sahte stok düzeltmesi oluşmaz',
+      () async {
+    final mockClient = MockClient((request) async {
+      if (request.method == 'GET' && request.url.path.endsWith('/sales')) {
+        return http.Response('internal server error', 500);
+      }
+      return http.Response(jsonEncode([]), 200);
+    });
+
+    final sync = SupabaseSyncService(db, client: mockClient);
+    const cfg = SupabaseConfig(url: 'https://demo.supabase.co', anonKey: 'anon-123');
+    await expectLater(sync.pullOnly(cfg), throwsException);
+  });
+
+  test('fiş fotoğrafı yüklenince önbellek kırıcı ?v= parametresiyle URL kaydedilir', () async {
+    final tempDir = await Directory.systemTemp.createTemp('stok_takip_photo_test_');
+    addTearDown(() => tempDir.delete(recursive: true));
+    final photoFile = File('${tempDir.path}/receipt.jpg');
+    await photoFile.writeAsBytes([0xFF, 0xD8, 0xFF, 0xD9]);
+
+    await products.insert(const Product(barcode: '001', name: 'Süt', sellingPriceKurus: 3000));
+    await receipts.confirmReceipt(
+      Receipt(
+        id: '11111111-1111-4111-8111-111111111111',
+        supplierName: 'Tedarikçi',
+        receiptDate: DateTime(2026, 12, 24),
+        totalAmountKurus: 1000,
+        photoLocalPath: photoFile.path,
+      ),
+      const [
+        StockEntry(
+          id: '22222222-2222-4222-8222-222222222222',
+          receiptId: '11111111-1111-4111-8111-111111111111',
+          barcode: '001',
+          quantity: 1,
+          unitPurchasePriceKurus: 1000,
+        ),
+      ],
+    );
+
+    String? pushedPhotoUrl;
+    final mockClient = MockClient((request) async {
+      if (request.method == 'POST' && request.url.path.contains('/storage/v1/object/receipt-photos/')) {
+        return http.Response('{"Key":"receipt-photos/11111111-1111-4111-8111-111111111111.jpg"}', 200);
+      }
+      if (request.method == 'POST' && request.url.path.endsWith('/receipts')) {
+        final rows = (jsonDecode(request.body) as List).cast<Map<String, dynamic>>();
+        pushedPhotoUrl = rows.single['photo_url'] as String?;
+        return http.Response('', 201);
+      }
+      if (request.method == 'POST') return http.Response('', 201);
+      return http.Response(jsonEncode([]), 200);
+    });
+
+    final sync = SupabaseSyncService(db, client: mockClient);
+    await sync.syncAll(const SupabaseConfig(url: 'https://demo.supabase.co', anonKey: 'anon-123'));
+
+    expect(
+      pushedPhotoUrl,
+      matches(
+        RegExp(
+          r'^https://demo\.supabase\.co/storage/v1/object/public/receipt-photos/11111111-1111-4111-8111-111111111111\.jpg\?v=\d+$',
+        ),
+      ),
+    );
+  });
+
+  test('_pull ON CONFLICT DO UPDATE kullanır; sales güncellenince dirty sale_items cascade ile silinmez',
+      () async {
+    await products.insert(const Product(barcode: '001', name: 'Süt', sellingPriceKurus: 3000));
+    await db.db.insert('sales', {
+      'id': 'sale-1',
+      'sale_date': DateTime(2026, 12, 25, 10, 0).toIso8601String(),
+      'payment_method': 'cash',
+      'subtotal_kurus': 6000,
+      'final_total_kurus': 6000,
+      'price_adjustment_kurus': 0,
+      'is_cancelled': 0,
+      'is_dirty': 0,
+    });
+    await db.db.insert('sale_items', {
+      'id': 'item-1',
+      'sale_id': 'sale-1',
+      'barcode': '001',
+      'quantity': 2,
+      'is_weighted': 0,
+      'unit_price_kurus': 3000,
+      'line_total_kurus': 6000,
+      'vat_rate': 0,
+      'vat_kurus': 0,
+      'returned_quantity': 1, // yerelde henüz gönderilmemiş kısmi iade
+      'is_dirty': 1,
+    });
+
+    final mockClient = MockClient((request) async {
+      if (request.method == 'GET' && request.url.path.endsWith('/products')) {
+        return http.Response(
+          jsonEncode([
+            {
+              'barcode': '001',
+              'name': 'Süt',
+              'selling_price_kurus': 3000,
+              'purchase_price_kurus': 0,
+              'current_stock': 5,
+              'pack_size': null,
+              'vat_rate': 1,
+              'is_weighted': false,
+              'is_active': true,
+            },
+          ]),
+          200,
+        );
+      }
+      if (request.method == 'GET' && request.url.path.endsWith('/sales')) {
+        return http.Response(
+          jsonEncode([
+            {
+              'id': 'sale-1',
+              'sale_date': '2026-12-25T10:00:00Z',
+              'payment_method': 'cash',
+              'subtotal_kurus': 6000,
+              'final_total_kurus': 6000,
+              'price_adjustment_kurus': 0,
+              'is_cancelled': false,
+              'cancelled_at': null,
+            },
+          ]),
+          200,
+        );
+      }
+      if (request.method == 'GET' && request.url.path.endsWith('/sale_items')) {
+        return http.Response(
+          jsonEncode([
+            {
+              'id': 'item-1',
+              'sale_id': 'sale-1',
+              'barcode': '001',
+              'quantity': 2,
+              'is_weighted': false,
+              'unit_price_kurus': 3000,
+              'line_total_kurus': 6000,
+              'vat_rate': 0,
+              'vat_kurus': 0,
+              'returned_quantity': 0,
+            },
+          ]),
+          200,
+        );
+      }
+      return http.Response(jsonEncode([]), 200);
+    });
+
+    final sync = SupabaseSyncService(db, client: mockClient);
+    await sync.pullOnly(const SupabaseConfig(url: 'https://demo.supabase.co', anonKey: 'anon-123'));
+
+    // ON DELETE CASCADE tetiklenmemiş olmalı ve yerel dirty kısmi iade korunmalı!
+    final items = await db.db.query('sale_items', where: 'id = ?', whereArgs: ['item-1']);
+    expect(items.length, 1);
+    expect(items.first['returned_quantity'], 1);
+    expect(items.first['is_dirty'], 1);
   });
 }

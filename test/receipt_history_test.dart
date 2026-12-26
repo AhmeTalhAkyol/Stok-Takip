@@ -172,4 +172,69 @@ void main() {
     expect(summary.totalWeightGrams, 1500);
     expect(summary.formattedQuantitySummary, '2 adet + 1,500 kg');
   });
+
+  test('updateEntry en son fişin fiyatını düzenleyince ürün alış fiyatını günceller, eski fişte dokunmaz',
+      () async {
+    // r-old (10 Ocak): 30,00 TL, r-new (15 Şubat): 25,00 TL -> güncel alış 25,00 TL KDV dahil (%1 net = 2475)
+    expect((await products.getByBarcode('0001'))!.purchasePriceKurus, 2475);
+
+    // Eski fiş (r-old) düzenlenince güncel ürün alış fiyatı değişmemeli
+    await receipts.updateEntry(const StockEntry(
+      id: 'e-1',
+      receiptId: 'r-old',
+      barcode: '0001',
+      quantity: 10,
+      unitPurchasePriceKurus: 4000,
+    ));
+    expect((await products.getByBarcode('0001'))!.purchasePriceKurus, 2475);
+
+    // En son fiş (r-new) düzenlenince güncel ürün alış fiyatı güncellenmeli (30,30 TL -> %1 net = 3000)
+    await receipts.updateEntry(const StockEntry(
+      id: 'e-2',
+      receiptId: 'r-new',
+      barcode: '0001',
+      quantity: 12,
+      unitPurchasePriceKurus: 3030,
+    ));
+    expect((await products.getByBarcode('0001'))!.purchasePriceKurus, 3000);
+  });
+
+  testWidgets('yerel fotoğraf dosyası silinmiş ve bulut URL yoksa detay ekranı çökmez ve fotoğraf kaldırılabilir',
+      (tester) async {
+    late ReceiptSummary summary;
+    await tester.runAsync(() async {
+      await receipts.updateReceiptPhoto('r-new', '/olmayan/dosya/foto.jpg');
+      summary = (await receipts.getSummaryById('r-new'))!;
+    });
+    expect(summary.receipt.hasPhoto, true);
+    expect(summary.receipt.photoUrl, isNull);
+
+    await tester.pumpWidget(
+      Provider<ReceiptRepository>.value(
+        value: receipts,
+        child: MaterialApp(home: ReceiptDetailScreen(summary: summary)),
+      ),
+    );
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pumpAndSettle();
+
+    // Çökmeden açılmalı
+    expect(find.text('Süt 1L'), findsOneWidget);
+
+    // Fotoğraf seçeneklerinden kaldırma akışı çalışmalı
+    await tester.tap(find.byTooltip('Fotoğraf seçenekleri'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Fotoğrafı kaldır'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Kaldır'));
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+    await tester.pumpAndSettle();
+
+    late ReceiptSummary after;
+    await tester.runAsync(() async {
+      after = (await receipts.getSummaryById('r-new'))!;
+    });
+    expect(after.receipt.hasPhoto, false);
+  });
 }

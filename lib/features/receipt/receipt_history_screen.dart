@@ -488,6 +488,15 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
     });
   }
 
+  bool _hasLocalPhoto(Receipt r) {
+    final p = r.photoLocalPath;
+    return p != null && p.isNotEmpty && File(p).existsSync();
+  }
+
+  bool _hasRemotePhoto(Receipt r) => r.photoUrl != null && r.photoUrl!.isNotEmpty;
+
+  bool _hasViewablePhoto(Receipt r) => _hasLocalPhoto(r) || _hasRemotePhoto(r);
+
   Future<void> _pickOrUpdatePhoto() async {
     final repo = context.read<ReceiptRepository>();
     final messenger = ScaffoldMessenger.of(context);
@@ -498,6 +507,91 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
     await _reload();
     _triggerAutoSync();
     messenger.showSnackBar(const SnackBar(content: Text('Belge fotoğrafı kaydedildi.')));
+  }
+
+  Future<void> _removePhoto() async {
+    final r = _summary.receipt;
+    final repo = context.read<ReceiptRepository>();
+    final messenger = ScaffoldMessenger.of(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Fotoğraf kaldırılsın mı?'),
+        content: const Text('Bu belgeye ekli fotoğraf kaldırılacak.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Vazgeç')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Kaldır')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final localPath = r.photoLocalPath;
+    if (localPath != null && localPath.isNotEmpty) {
+      final f = File(localPath);
+      if (f.existsSync()) {
+        await FileImage(f).evict();
+        try {
+          await f.delete();
+        } catch (_) {}
+      }
+    }
+    await repo.updateReceiptPhoto(r.id, null);
+    _changed = true;
+    await _reload();
+    _triggerAutoSync();
+    messenger.showSnackBar(const SnackBar(content: Text('Belge fotoğrafı kaldırıldı.')));
+  }
+
+  Future<void> _openPhotoActions() async {
+    final r = _summary.receipt;
+    if (!r.hasPhoto) {
+      await _pickOrUpdatePhoto();
+      return;
+    }
+    final viewable = _hasViewablePhoto(r);
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (viewable)
+              ListTile(
+                leading: const Icon(Icons.visibility_outlined),
+                title: const Text('Fotoğrafı görüntüle'),
+                onTap: () => Navigator.pop(ctx, 'view'),
+              ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Fotoğrafı değiştir'),
+              onTap: () => Navigator.pop(ctx, 'replace'),
+            ),
+            ListTile(
+              leading: Icon(Icons.delete_outline, color: Theme.of(ctx).colorScheme.error),
+              title: Text(
+                'Fotoğrafı kaldır',
+                style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+              ),
+              onTap: () => Navigator.pop(ctx, 'remove'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'view') {
+      ReceiptPhotoHelper.showViewer(
+        context,
+        localPath: r.photoLocalPath,
+        remoteUrl: r.photoUrl,
+        title: '${r.docType.label}: ${r.supplierName}',
+      );
+    } else if (action == 'replace') {
+      await _pickOrUpdatePhoto();
+    } else if (action == 'remove') {
+      await _removePhoto();
+    }
   }
 
   Future<void> _editHeader() async {
@@ -800,9 +894,9 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
           title: Text('${r.docType.label}: ${r.supplierName}'),
           actions: [
             IconButton(
-              tooltip: r.hasPhoto ? 'Fotoğrafı değiştir' : 'Belge fotoğrafı ekle',
+              tooltip: r.hasPhoto ? 'Fotoğraf seçenekleri' : 'Belge fotoğrafı ekle',
               icon: Icon(r.hasPhoto ? Icons.photo_library_outlined : Icons.add_a_photo_outlined),
-              onPressed: _pickOrUpdatePhoto,
+              onPressed: _openPhotoActions,
             ),
             IconButton(
               tooltip: 'Belge bilgilerini düzenle',
@@ -840,7 +934,7 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
                           ],
                         ),
                       ),
-                      if (r.hasPhoto) ...[
+                      if (_hasViewablePhoto(r)) ...[
                         const SizedBox(width: 8),
                         InkWell(
                           borderRadius: BorderRadius.circular(8),
@@ -992,9 +1086,8 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
   }
 
   Widget _buildPhotoThumb(Receipt r, ThemeData theme) {
-    final localPath = r.photoLocalPath;
-    final hasLocal =
-        localPath != null && localPath.isNotEmpty && File(localPath).existsSync();
+    final hasLocal = _hasLocalPhoto(r);
+    final hasRemote = _hasRemotePhoto(r);
     return Stack(
       alignment: Alignment.bottomRight,
       children: [
@@ -1004,15 +1097,20 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
             width: 56,
             height: 56,
             child: hasLocal
-                ? Image.file(File(localPath), fit: BoxFit.cover)
-                : Image.network(
-                    r.photoUrl!,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => Container(
-                      color: theme.colorScheme.surfaceContainerHighest,
-                      child: const Icon(Icons.photo_outlined),
-                    ),
-                  ),
+                ? Image.file(File(r.photoLocalPath!), fit: BoxFit.cover)
+                : hasRemote
+                    ? Image.network(
+                        r.photoUrl!,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => Container(
+                          color: theme.colorScheme.surfaceContainerHighest,
+                          child: const Icon(Icons.photo_outlined),
+                        ),
+                      )
+                    : Container(
+                        color: theme.colorScheme.surfaceContainerHighest,
+                        child: const Icon(Icons.photo_outlined),
+                      ),
           ),
         ),
         Container(

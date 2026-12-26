@@ -289,10 +289,12 @@ class ReceiptRepository {
   }
 
   /// Onaylanmış fiş/faturadaki bir satırı düzeltir ve miktar farkını atomik olarak stoğa yansıtır.
+  /// Düzeltilen satır ürünün en son alış kaydıysa, ürün kartındaki güncel alış fiyatını da günceller.
   Future<void> updateEntry(StockEntry updated) async {
     if (updated.quantity <= 0) {
       throw ArgumentError('Miktar 0\'dan büyük olmalıdır.');
     }
+    final nowUtc = TrustedClock.now().toUtc().toIso8601String();
     await _appDb.db.transaction((txn) async {
       final existingRows = await txn.query(
         'stock_entries',
@@ -304,6 +306,7 @@ class ReceiptRepository {
       }
       final oldQty = (existingRows.first['quantity'] as num).toInt();
       final barcode = existingRows.first['barcode'] as String;
+      final receiptId = existingRows.first['receipt_id'] as String;
       final delta = updated.quantity - oldQty;
 
       await txn.update(
@@ -325,6 +328,48 @@ class ReceiptRepository {
         );
         if (prodCount != 1) {
           throw StateError('Ürün bulunamadı: $barcode');
+        }
+      }
+
+      // Düzeltilen satır ürünün en son alış kaydıysa ürün kartındaki alış fiyatını da senkron tut.
+      if (updated.unitPurchasePriceKurus > 0) {
+        final latestRows = await txn.rawQuery('''
+          SELECT e.id
+          FROM stock_entries e
+          JOIN receipts r ON r.id = e.receipt_id
+          WHERE e.barcode = ?
+          ORDER BY r.receipt_date DESC, e.rowid DESC
+          LIMIT 1
+        ''', [barcode]);
+        if (latestRows.isNotEmpty && latestRows.first['id'] == updated.id) {
+          final recRows = await txn.query(
+            'receipts',
+            columns: ['doc_type'],
+            where: 'id = ?',
+            whereArgs: [receiptId],
+          );
+          final prodRows = await txn.query(
+            'products',
+            columns: ['vat_rate'],
+            where: 'barcode = ?',
+            whereArgs: [barcode],
+          );
+          if (prodRows.isNotEmpty) {
+            final isInvoice = recRows.isNotEmpty &&
+                ReceiptType.fromDb(recRows.first['doc_type'] as String?) == ReceiptType.invoice;
+            final productVat = (prodRows.first['vat_rate'] as num?)?.toInt() ?? 1;
+            final effectiveVat = isInvoice ? updated.vatRate : productVat;
+            final netPurchaseKurus =
+                Money.netFromGross(updated.unitPurchasePriceKurus, effectiveVat);
+            await txn.rawUpdate(
+              '''UPDATE products
+                 SET purchase_price_kurus = ?,
+                     updated_at = ?,
+                     is_dirty = 1
+                 WHERE barcode = ?''',
+              [netPurchaseKurus, nowUtc, barcode],
+            );
+          }
         }
       }
     });

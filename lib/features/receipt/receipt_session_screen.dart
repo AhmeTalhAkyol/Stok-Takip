@@ -144,7 +144,6 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
       final prevGross = last?.unitPriceKurus ??
           (product.purchasePriceKurus > 0 ? product.purchasePriceWithVatKurus : null);
       final newGross = result.unitPriceKurus;
-      final newPurchaseNet = Money.netFromGross(newGross, effectiveVatRate);
       var updatedSellingNet = product.sellingPriceKurus;
 
       if (prevGross != null && prevGross > 0 && newGross != prevGross && mounted) {
@@ -168,19 +167,18 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
         }
       }
 
-      if (updatedSellingNet != product.sellingPriceKurus ||
-          newPurchaseNet != product.purchasePriceKurus ||
-          effectiveVatRate != product.vatRate ||
-          product.isWeighted != result.isWeighted) {
+      // Alış fiyatı ve KDV değişikliği yalnızca fiş onaylandığında (confirmReceipt) kaydedilir;
+      // taslak aşamasında yalnızca kullanıcı açıkça satış fiyatını güncellediyse ürün kartı güncellenir.
+      if (updatedSellingNet != product.sellingPriceKurus) {
         await repo.update(Product(
           barcode: product.barcode,
           name: product.name,
           sellingPriceKurus: updatedSellingNet,
-          purchasePriceKurus: newPurchaseNet,
+          purchasePriceKurus: product.purchasePriceKurus,
           currentStock: product.currentStock,
           packSize: product.packSize,
-          vatRate: effectiveVatRate,
-          isWeighted: result.isWeighted,
+          vatRate: product.vatRate,
+          isWeighted: product.isWeighted,
           isActive: product.isActive,
         ));
       }
