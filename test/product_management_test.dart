@@ -78,6 +78,73 @@ void main() {
       expect(history[1].delta, -2);
       expect(history[1].reason, '');
     });
+
+    test('barkod düzenleme stok ve bağlı fiş/satış/düzeltme kayıtlarını güvenle taşır', () async {
+      await db.db.rawUpdate('UPDATE products SET current_stock = 12 WHERE barcode = ?', ['0001']);
+      await db.db.insert('receipts', {
+        'id': 'r1',
+        'supplier_name': 'Tedarikçi',
+        'receipt_date': DateTime(2026, 12, 20).toIso8601String(),
+        'total_amount_kurus': 10000,
+      });
+      await db.db.insert('stock_entries', {
+        'id': 'se1',
+        'receipt_id': 'r1',
+        'barcode': '0001',
+        'quantity': 10,
+        'unit_purchase_price_kurus': 1000,
+      });
+      await db.db.insert('sales', {
+        'id': 's1',
+        'sale_date': DateTime(2026, 12, 21).toIso8601String(),
+        'payment_method': 'cash',
+        'subtotal_kurus': 3000,
+        'final_total_kurus': 3000,
+        'price_adjustment_kurus': 0,
+      });
+      await db.db.insert('sale_items', {
+        'id': 'si1',
+        'sale_id': 's1',
+        'barcode': '0001',
+        'quantity': 1,
+        'is_weighted': 0,
+        'unit_price_kurus': 3000,
+        'line_total_kurus': 3000,
+      });
+      await repo.adjustStock(barcode: '0001', newStock: 15, reason: 'Sayım');
+
+      await repo.update(
+        const Product(
+          barcode: '8690000009999',
+          name: 'Süt 1L Yeni',
+          sellingPriceKurus: 3200,
+        ),
+        oldBarcode: '0001',
+      );
+
+      expect(await repo.getByBarcode('0001'), isNull);
+      final moved = (await repo.getByBarcode('8690000009999'))!;
+      expect(moved.name, 'Süt 1L Yeni');
+      expect(moved.currentStock, 15);
+      expect(moved.sellingPriceKurus, 3200);
+
+      final entries = await db.db.query('stock_entries', where: 'id = ?', whereArgs: ['se1']);
+      expect(entries.single['barcode'], '8690000009999');
+      final saleItems = await db.db.query('sale_items', where: 'id = ?', whereArgs: ['si1']);
+      expect(saleItems.single['barcode'], '8690000009999');
+      final adjustments = await repo.listStockAdjustments(barcode: '8690000009999');
+      expect(adjustments.length, 1);
+
+      // Mevcut başka bir ürünün barkoduna değiştirmeye çalışınca hata fırlatmalı
+      await expectLater(
+        () => repo.update(
+          const Product(barcode: '0002', name: 'Çakışan'),
+          oldBarcode: '8690000009999',
+        ),
+        throwsStateError,
+      );
+      expect(await repo.getByBarcode('8690000009999'), isNotNull);
+    });
   });
 
   group('ProductEditSheet', () {
@@ -107,20 +174,23 @@ void main() {
 
     testWidgets('yeni ürün baştaki sıfırlarla, alış fiyatı ve KDV oranıyla oluşturulur', (tester) async {
       final p = await open(tester, interact: () async {
+        expect(find.text('Satış KDV hariç'), findsNothing);
         await tester.enterText(find.widgetWithText(TextFormField, 'Barkod *'), '0098765');
         await tester.enterText(find.widgetWithText(TextFormField, 'Ürün adı *'), 'Çay 500g');
         await tester.enterText(find.widgetWithText(TextFormField, 'Alış fiyatı (KDV hariç)'), '100');
-        await tester.enterText(find.widgetWithText(TextFormField, 'Satış fiyatı (KDV hariç)'), '125,50');
+        await tester.enterText(find.widgetWithText(TextFormField, 'Satış fiyatı (KDV dahil)'), '150,60');
         await tester.enterText(find.widgetWithText(TextFormField, 'Koli içi (ops.)'), '12');
         await tester.tap(find.text('%20'));
         await tester.pump();
         expect(find.textContaining('Alış KDV dahil (+%20): 120,00 ₺'), findsOneWidget);
+        expect(find.textContaining('Satış KDV hariç: 125,50 ₺'), findsOneWidget);
         await tester.tap(find.text('Ürünü kaydet'));
       });
       expect(p!.barcode, '0098765');
       expect(p.name, 'Çay 500g');
       expect(p.purchasePriceKurus, 10000);
       expect(p.sellingPriceKurus, 12550);
+      expect(p.sellingPriceWithVatKurus, 15060);
       expect(p.vatRate, 20);
       expect(p.packSize, 12);
       expect(p.isActive, true);
@@ -131,11 +201,12 @@ void main() {
         barcode: '0001',
         name: 'Süt 1L',
         sellingPriceKurus: 3000,
+        vatRate: 0,
         currentStock: 8,
       );
       final p = await open(tester, product: existing, interact: () async {
         expect(find.text('Barkod: 0001  •  Mevcut stok: 8 ad.'), findsOneWidget);
-        await tester.enterText(find.widgetWithText(TextFormField, 'Satış fiyatı (KDV hariç)'), '34,90');
+        await tester.enterText(find.widgetWithText(TextFormField, 'Satış fiyatı (KDV dahil)'), '34,90');
         await tester.tap(find.text('Aktif ürün'));
         await tester.pump();
         await tester.tap(find.text('Değişiklikleri kaydet'));
@@ -155,8 +226,6 @@ void main() {
         vatRate: 1,
       );
       final p = await open(tester, product: existing, interact: () async {
-        await tester.tap(find.text('Satış KDV dahil'));
-        await tester.pump();
         await tester.enterText(
           find.widgetWithText(TextFormField, 'Satış fiyatı (KDV dahil)'),
           '300',
@@ -167,6 +236,23 @@ void main() {
       });
       expect(p!.sellingPriceKurus, 29703);
       expect(p.sellingPriceWithVatKurus, 30000);
+    });
+
+    testWidgets('mevcut ürünün barkodu düzenlenebilir ve baştaki sıfırlar korunur', (tester) async {
+      const existing = Product(
+        barcode: '200001',
+        name: 'Süt 1L',
+        sellingPriceKurus: 3000,
+        currentStock: 8,
+      );
+      final p = await open(tester, product: existing, interact: () async {
+        await tester.enterText(find.widgetWithText(TextFormField, 'Barkod *'), '008691234');
+        await tester.pump();
+        await tester.tap(find.text('Değişiklikleri kaydet'));
+      });
+      expect(p!.barcode, '008691234');
+      expect(p.name, 'Süt 1L');
+      expect(p.currentStock, 8);
     });
   });
 }

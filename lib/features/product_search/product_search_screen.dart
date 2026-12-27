@@ -150,11 +150,22 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
 
   Future<void> _editProduct(Product product) async {
     final repo = context.read<ProductRepository>();
-    final updated = await showProductEditSheet(context, product: product);
+    final messenger = ScaffoldMessenger.of(context);
+    final updated = await showProductEditSheet(
+      context,
+      product: product,
+      onGenerateInternalBarcode: repo.nextInternalBarcode,
+    );
     if (updated == null) return;
-    await repo.update(updated);
-    _triggerAutoSync();
-    if (mounted) await _load();
+    try {
+      await repo.update(updated, oldBarcode: product.barcode);
+      _triggerAutoSync();
+      if (mounted) await _load();
+    } catch (e) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Ürün güncellenemedi: $e')),
+      );
+    }
   }
 
   @override

@@ -26,10 +26,10 @@ class SaleCartLine {
   int quantity;
 
   /// KDV HARİÇ birim fiyat (adetli: ₺/adet, kiloluk: ₺/kg kuruş).
-  final int unitPriceKurus;
+  int unitPriceKurus;
 
-  /// Ürünün KDV oranı (0, 1, 20).
-  final int vatRate;
+  /// Ürünün KDV oranı (0, 1, 10, 20).
+  int vatRate;
 
   /// KDV hariç satır toplamı (kuruş).
   int get netLineTotalKurus => isWeighted
@@ -107,10 +107,13 @@ class SaleCart extends ChangeNotifier {
   /// KDV dahil liste toplamı (kuruş).
   int get subtotalKurus => _lines.fold(0, (sum, l) => sum + l.lineTotalKurus);
 
-  /// Adetli ürün ekler; sepette zaten varsa adedini 1 artırır.
+  /// Adetli ürün ekler; sepette aynı fiyat ve KDV ile zaten varsa adedini 1 artırır.
   void addUnitProduct(Product product) {
     for (final l in _lines) {
-      if (!l.isWeighted && l.barcode == product.barcode) {
+      if (!l.isWeighted &&
+          l.barcode == product.barcode &&
+          l.unitPriceKurus == product.sellingPriceKurus &&
+          l.vatRate == product.vatRate) {
         l.quantity += 1;
         notifyListeners();
         return;
@@ -170,6 +173,30 @@ class SaleCart extends ChangeNotifier {
 
   void removeLine(String lineId) {
     _lines.removeWhere((l) => l.lineId == lineId);
+    notifyListeners();
+  }
+
+  /// Sepetteki bir satırın miktar/gramaj, KDV hariç birim fiyat ve/veya KDV oranını günceller.
+  /// [quantity] <= 0 verilirse satır sepetten kaldırılır.
+  void updateLine(
+    String lineId, {
+    int? quantity,
+    int? unitPriceKurus,
+    int? vatRate,
+  }) {
+    final idx = _lines.indexWhere((l) => l.lineId == lineId);
+    if (idx < 0) return;
+    if (quantity != null && quantity <= 0) {
+      _lines.removeAt(idx);
+      notifyListeners();
+      return;
+    }
+    final line = _lines[idx];
+    if (quantity != null) line.quantity = quantity;
+    if (unitPriceKurus != null && unitPriceKurus >= 0) {
+      line.unitPriceKurus = unitPriceKurus;
+    }
+    if (vatRate != null) line.vatRate = vatRate;
     notifyListeners();
   }
 

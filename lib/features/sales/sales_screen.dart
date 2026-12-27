@@ -12,9 +12,11 @@ import '../../data/sale_repository.dart';
 import '../../data/supabase_sync_service.dart';
 import '../../domain/models.dart';
 import '../product_search/product_edit_sheet.dart';
+import 'cart_line_edit_dialog.dart';
 import 'sale_cart.dart';
 import 'sale_checkout_dialog.dart';
 import 'sales_report_screen.dart';
+import 'weighted_entry_dialog.dart';
 
 /// Ayrı Satış sekmesi: arka arkaya seri barkod okutma (kamera + Bluetooth HID),
 /// terazi etiketinden otomatik gramaj çözme, onay pop-up'ı ile stok düşme ve
@@ -236,7 +238,12 @@ class _SalesScreenState extends State<SalesScreen> {
       final scale = ScaleBarcode.tryParse(rawCode);
       if (scale != null && scale.weightGrams > 0) {
         _cart.addWeightedProduct(created, scale.weightGrams);
-      } else if (!created.isWeighted) {
+      } else if (created.isWeighted) {
+        final grams = await showWeightedEntryDialog(context, product: created);
+        if (grams != null && grams > 0) {
+          _cart.addWeightedProduct(created, grams);
+        }
+      } else {
         _cart.addUnitProduct(created);
       }
     } catch (e) {
@@ -251,44 +258,44 @@ class _SalesScreenState extends State<SalesScreen> {
     }
   }
 
-  Future<void> _promptWeightAndAdd(dynamic product) async {
+  Future<void> _promptWeightAndAdd(Product product) async {
     _busy = true;
     await _scanner.pause();
-    final ctrl = TextEditingController();
     try {
       if (!mounted) return;
-      final grams = await showDialog<int>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(product.name as String),
-          content: TextField(
-            controller: ctrl,
-            autofocus: true,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(
-              labelText: 'Ağırlık (kg)',
-              hintText: 'ör. 1,250',
-              suffixText: 'kg',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Vazgeç')),
-            FilledButton(
-              onPressed: () {
-                final g = ScaleBarcode.parseKgToGrams(ctrl.text);
-                if (g != null && g > 0) Navigator.pop(ctx, g);
-              },
-              child: const Text('Ekle'),
-            ),
-          ],
-        ),
-      );
+      final grams = await showWeightedEntryDialog(context, product: product);
       if (grams != null && grams > 0) {
         _cart.addWeightedProduct(product, grams);
       }
     } finally {
-      ctrl.dispose();
+      _busy = false;
+      if (mounted && widget.isActive) {
+        _lastScanAt = DateTime.now();
+        _stabilizer.markResumed();
+        await _scanner.start();
+      }
+    }
+  }
+
+  Future<void> _editCartLine(SaleCartLine line) async {
+    if (_busy) return;
+    _busy = true;
+    await _scanner.pause();
+    try {
+      if (!mounted) return;
+      final res = await showCartLineEditDialog(context, line: line);
+      if (res == null) return;
+      if (res.delete) {
+        _cart.removeLine(line.lineId);
+      } else {
+        _cart.updateLine(
+          line.lineId,
+          quantity: res.quantity,
+          unitPriceKurus: res.unitPriceKurus,
+          vatRate: res.vatRate,
+        );
+      }
+    } finally {
       _busy = false;
       if (mounted && widget.isActive) {
         _lastScanAt = DateTime.now();
@@ -587,6 +594,7 @@ class _SalesScreenState extends State<SalesScreen> {
                           onDismissed: (_) => _cart.removeLine(l.lineId),
                           child: ListTile(
                             dense: true,
+                            onTap: () => _editCartLine(l),
                             title: Text(l.productName),
                             subtitle: Text(
                               '${ScaleBarcode.formatQuantity(l.quantity, isWeighted: l.isWeighted)} × '
@@ -606,7 +614,13 @@ class _SalesScreenState extends State<SalesScreen> {
                                     onPressed: () => _cart.incrementUnit(l.lineId),
                                     visualDensity: VisualDensity.compact,
                                   ),
-                                ],
+                                ] else
+                                  IconButton(
+                                    tooltip: 'Satırı düzenle',
+                                    icon: const Icon(Icons.edit_outlined, size: 18),
+                                    onPressed: () => _editCartLine(l),
+                                    visualDensity: VisualDensity.compact,
+                                  ),
                                 Text(
                                   Money.format(l.lineTotalKurus, withSymbol: true),
                                   style: theme.textTheme.titleSmall,

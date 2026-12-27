@@ -64,6 +64,14 @@ class ScaleBarcode {
   static int lineTotalKurus(int grams, int pricePerKgKurus) =>
       (grams * pricePerKgKurus + 500) ~/ 1000;
 
+  /// Hedef tutar (kuruş) ve kg fiyatından (kuruş) karşılık gelen ağırlığı gram cinsinden
+  /// hesaplar (yarım gram yukarı). Kg fiyatı <= 0 veya tutar <= 0 ise 0 döner.
+  /// Örn: 5000 kuruş (50 ₺) / 20000 kuruş/kg (200 ₺/kg) -> 250 g.
+  static int gramsFromPriceKurus(int priceKurus, int pricePerKgKurus) {
+    if (priceKurus <= 0 || pricePerKgKurus <= 0) return 0;
+    return (priceKurus * 1000 + pricePerKgKurus ~/ 2) ~/ pricePerKgKurus;
+  }
+
   /// Miktarı okunabilir biçime çevirir.
   /// Tartılı ürün: `1012` -> `"1,012 kg"`, adet ürün: `12` -> `"12"`.
   static String formatQuantity(int value, {required bool isWeighted, bool withUnit = true}) {

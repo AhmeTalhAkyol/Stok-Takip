@@ -6,8 +6,10 @@ import 'package:stok_takip/data/app_database.dart';
 import 'package:stok_takip/data/product_repository.dart';
 import 'package:stok_takip/data/sale_repository.dart';
 import 'package:stok_takip/domain/models.dart';
+import 'package:stok_takip/features/sales/cart_line_edit_dialog.dart';
 import 'package:stok_takip/features/sales/sale_cart.dart';
 import 'package:stok_takip/features/sales/sale_checkout_dialog.dart';
+import 'package:stok_takip/features/sales/weighted_entry_dialog.dart';
 
 void main() {
   sqfliteFfiInit();
@@ -271,5 +273,168 @@ void main() {
     expect(cart.totalPackageCount, 2);
     expect(cart.subtotalKurus, expectedTotal);
     expect(cart.lines.single.barcode, '111');
+  });
+
+  group('Kiloluk ürün gram/fiyat girişi', () {
+    test('ScaleBarcode.gramsFromPriceKurus tutardan gramajı doğru hesaplar', () {
+      expect(ScaleBarcode.gramsFromPriceKurus(5000, 20000), 250); // 50 TL / 200 TL/kg
+      expect(ScaleBarcode.gramsFromPriceKurus(5000, 15000), 333); // 50 TL / 150 TL/kg
+      expect(ScaleBarcode.gramsFromPriceKurus(10000, 15000), 667); // 100 TL / 150 TL/kg
+      expect(ScaleBarcode.gramsFromPriceKurus(0, 15000), 0);
+      expect(ScaleBarcode.gramsFromPriceKurus(5000, 0), 0);
+    });
+
+    testWidgets('WeightedEntryDialog gram ve fiyat (₺) modunda doğru gramaj döndürür',
+        (tester) async {
+      const ceviz = Product(
+        barcode: '200001',
+        name: 'Ceviz İçi',
+        sellingPriceKurus: 20000, // 200 TL/kg
+        vatRate: 0,
+        isWeighted: true,
+      );
+      int? grams;
+      await tester.binding.setSurfaceSize(const Size(800, 1400));
+      await tester.pumpWidget(MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () async => grams = await showWeightedEntryDialog(
+                context,
+                product: ceviz,
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ));
+
+      // 1) Fiyat (₺) modunda 50 TL -> 250 g
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Fiyat (₺)'));
+      await tester.pump();
+      await tester.enterText(find.widgetWithText(TextField, 'Tutar (₺)'), '50');
+      await tester.pump();
+      expect(find.textContaining('250 g (0,250 kg)'), findsOneWidget);
+      await tester.tap(find.text('Ekle'));
+      await tester.pumpAndSettle();
+      expect(grams, 250);
+
+      // 2) Gram (g) modunda hızlı buton (500 g)
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('500 g'));
+      await tester.pump();
+      expect(find.textContaining('100,00 ₺'), findsOneWidget);
+      await tester.tap(find.text('Ekle'));
+      await tester.pumpAndSettle();
+      expect(grams, 500);
+    });
+  });
+
+  group('Sepet satırı düzenleme', () {
+    test('SaleCart.updateLine miktar, fiyat ve KDV günceller; 0 adette satırı siler', () {
+      const sut = Product(
+        barcode: '8690000000012',
+        name: 'Süt 1L',
+        sellingPriceKurus: 3000,
+        vatRate: 1,
+      );
+      final cart = SaleCart()..addUnitProduct(sut);
+      final lineId = cart.lines.single.lineId;
+
+      cart.updateLine(lineId, quantity: 3, unitPriceKurus: 2500, vatRate: 10);
+      expect(cart.lines.single.quantity, 3);
+      expect(cart.lines.single.unitPriceKurus, 2500);
+      expect(cart.lines.single.vatRate, 10);
+      expect(cart.lines.single.netLineTotalKurus, 7500);
+      expect(cart.lines.single.vatKurus, 750);
+      expect(cart.lines.single.lineTotalKurus, 8250);
+
+      // Fiyatı değiştirilmiş satır varken aynı ürün tekrar okutulursa ayrı satır açılır
+      cart.addUnitProduct(sut);
+      expect(cart.lineCount, 2);
+
+      // Miktar 0 yapılırsa satır silinir
+      cart.updateLine(lineId, quantity: 0);
+      expect(cart.lineCount, 1);
+      expect(cart.lines.single.unitPriceKurus, 3000);
+    });
+
+    testWidgets('CartLineEditDialog adetli ve kiloluk satırı günceller veya siler', (tester) async {
+      final unitLine = SaleCartLine(
+        lineId: 'l1',
+        barcode: '8690000000012',
+        productName: 'Süt 1L',
+        isWeighted: false,
+        quantity: 2,
+        unitPriceKurus: 3000,
+        vatRate: 0,
+      );
+      final weightedLine = SaleCartLine(
+        lineId: 'l2',
+        barcode: '200001',
+        productName: 'Ceviz İçi',
+        isWeighted: true,
+        quantity: 500,
+        unitPriceKurus: 20000,
+        vatRate: 0,
+      );
+
+      CartLineEditResult? result;
+      SaleCartLine current = unitLine;
+      await tester.binding.setSurfaceSize(const Size(800, 1400));
+      await tester.pumpWidget(MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () async => result = await showCartLineEditDialog(
+                context,
+                line: current,
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ));
+
+      // Adetli satır: adet 5, fiyat 25 TL
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, 'Adet'), '5');
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Birim satış fiyatı (KDV dahil)'),
+        '25',
+      );
+      await tester.pump();
+      expect(find.textContaining('125,00 ₺'), findsOneWidget);
+      await tester.tap(find.text('Kaydet'));
+      await tester.pumpAndSettle();
+      expect(result!.delete, false);
+      expect(result!.quantity, 5);
+      expect(result!.unitPriceKurus, 2500);
+
+      // Kiloluk satır: fiyat moduna geçip 150 TL -> 750 g
+      current = weightedLine;
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Fiyat (₺)'));
+      await tester.pump();
+      await tester.enterText(find.widgetWithText(TextField, 'Hedef tutar (₺)'), '150');
+      await tester.pump();
+      expect(find.textContaining('750 g'), findsOneWidget);
+      await tester.tap(find.text('Kaydet'));
+      await tester.pumpAndSettle();
+      expect(result!.delete, false);
+      expect(result!.quantity, 750);
+
+      // Satırı sil
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Satırı Sil'));
+      await tester.pumpAndSettle();
+      expect(result!.delete, true);
+    });
   });
 }

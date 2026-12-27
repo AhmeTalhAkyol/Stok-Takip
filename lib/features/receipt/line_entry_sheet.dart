@@ -103,7 +103,6 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
   VatInputMode _vatMode = VatInputMode.excluded;
   late int _vatRate;
   int _newProductVatRate = 1;
-  bool _sellPriceIncludesVat = true;
   late bool _isWeighted;
   MergeMode _mergeMode = MergeMode.addOnTop;
   DateTime? _expiryDate;
@@ -249,9 +248,7 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
     final name = _isNew ? _name.text.trim() : widget.product!.name;
     final productVatRate = _effectiveProductVatRate;
     final enteredSell = Money.parseToKurus(_sellPrice.text) ?? 0;
-    final sellNetKurus = _sellPriceIncludesVat
-        ? Money.netFromGross(enteredSell, productVatRate)
-        : enteredSell;
+    final sellNetKurus = Money.netFromGross(enteredSell, productVatRate);
     Navigator.pop(
       context,
       LineEntryResult(
@@ -569,21 +566,12 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
     final unitSuffix = _isWeighted ? '/kg' : '';
     final previewLines = <String>[];
     if (enteredSell != null && enteredSell > 0) {
-      if (_sellPriceIncludesVat) {
-        final net = Money.netFromGross(enteredSell, vatRate);
-        final vat = enteredSell - net;
-        previewLines.add(
-          'Satış KDV hariç: ${Money.format(net, withSymbol: true)}$unitSuffix  •  '
-          'KDV (%$vatRate): ${Money.format(vat, withSymbol: true)}',
-        );
-      } else {
-        final vat = Money.vatFromNet(enteredSell, vatRate);
-        final gross = enteredSell + vat;
-        previewLines.add(
-          'Satış KDV dahil (+%$vatRate): ${Money.format(gross, withSymbol: true)}$unitSuffix  •  '
-          'KDV: ${Money.format(vat, withSymbol: true)}',
-        );
-      }
+      final net = Money.netFromGross(enteredSell, vatRate);
+      final vat = enteredSell - net;
+      previewLines.add(
+        'Satış KDV hariç: ${Money.format(net, withSymbol: true)}$unitSuffix  •  '
+        'KDV (%$vatRate): ${Money.format(vat, withSymbol: true)}',
+      );
     }
     if (!widget.includeVat) {
       final grossPurchase = _unitKurus;
@@ -616,9 +604,9 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
               decoration: InputDecoration(
-                labelText: _sellPriceIncludesVat
-                    ? (_isWeighted ? 'Satış fiyatı (KDV dahil/kg)' : 'Satış fiyatı (KDV dahil)')
-                    : (_isWeighted ? 'Satış fiyatı (KDV hariç/kg)' : 'Satış fiyatı (KDV hariç)'),
+                labelText: _isWeighted
+                    ? 'Satış fiyatı (KDV dahil/kg)'
+                    : 'Satış fiyatı (KDV dahil)',
                 suffixText: _isWeighted ? '₺/kg' : '₺',
                 border: const OutlineInputBorder(),
               ),
@@ -646,15 +634,6 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
             ),
           ),
         ],
-      ),
-      const SizedBox(height: 8),
-      SegmentedButton<bool>(
-        segments: const [
-          ButtonSegment(value: true, label: Text('Satış KDV dahil')),
-          ButtonSegment(value: false, label: Text('Satış KDV hariç')),
-        ],
-        selected: {_sellPriceIncludesVat},
-        onSelectionChanged: (s) => setState(() => _sellPriceIncludesVat = s.first),
       ),
       if (!widget.includeVat) ...[
         const SizedBox(height: 8),

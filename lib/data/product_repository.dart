@@ -54,16 +54,87 @@ class ProductRepository {
         conflictAlgorithm: ConflictAlgorithm.abort,
       );
 
-  Future<void> update(Product product) => _db.update(
+  Future<void> update(Product product, {String? oldBarcode}) async {
+    final nowUtc = TrustedClock.now().toUtc().toIso8601String();
+    final previousBarcode = oldBarcode ?? product.barcode;
+    if (previousBarcode == product.barcode) {
+      await _db.update(
         'products',
         {
           ...(product.toMap()..remove('current_stock')), // stok yalnızca fiş/satış/düzeltme ile değişir
-          'updated_at': TrustedClock.now().toUtc().toIso8601String(),
+          'updated_at': nowUtc,
           'is_dirty': 1,
         },
         where: 'barcode = ?',
         whereArgs: [product.barcode],
       );
+      return;
+    }
+
+    final newBarcode = product.barcode.trim();
+    if (newBarcode.isEmpty) {
+      throw ArgumentError('Yeni barkod boş olamaz.');
+    }
+
+    await _db.transaction((txn) async {
+      final conflict = await txn.query(
+        'products',
+        columns: ['barcode'],
+        where: 'barcode = ?',
+        whereArgs: [newBarcode],
+      );
+      if (conflict.isNotEmpty) {
+        throw StateError('Bu barkod zaten başka bir üründe kayıtlı: $newBarcode');
+      }
+
+      final existingRows = await txn.query(
+        'products',
+        columns: ['current_stock'],
+        where: 'barcode = ?',
+        whereArgs: [previousBarcode],
+      );
+      if (existingRows.isEmpty) {
+        throw StateError('Ürün bulunamadı: $previousBarcode');
+      }
+      final currentStock = (existingRows.first['current_stock'] as num).toInt();
+
+      // Foreign key kısıtlarını bozmadan yeni barkodu ekle, bağlı hareketleri taşı, eskisini sil.
+      await txn.insert(
+        'products',
+        {
+          ...product.toMap(),
+          'barcode': newBarcode,
+          'current_stock': currentStock,
+          'updated_at': nowUtc,
+          'is_dirty': 1,
+        },
+        conflictAlgorithm: ConflictAlgorithm.abort,
+      );
+      await txn.update(
+        'stock_entries',
+        {'barcode': newBarcode, 'is_dirty': 1},
+        where: 'barcode = ?',
+        whereArgs: [previousBarcode],
+      );
+      await txn.update(
+        'sale_items',
+        {'barcode': newBarcode, 'is_dirty': 1},
+        where: 'barcode = ?',
+        whereArgs: [previousBarcode],
+      );
+      await txn.update(
+        'stock_adjustments',
+        {'barcode': newBarcode},
+        where: 'barcode = ?',
+        whereArgs: [previousBarcode],
+      );
+      await txn.delete(
+        'products',
+        where: 'barcode = ?',
+        whereArgs: [previousBarcode],
+      );
+    });
+  }
 
   Future<LastPurchase?> lastPurchase(String barcode, {DatabaseExecutor? executor}) async {
     final rows = await (executor ?? _db).rawQuery('''

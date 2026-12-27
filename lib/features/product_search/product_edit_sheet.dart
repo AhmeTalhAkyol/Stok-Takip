@@ -50,10 +50,10 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
   late final TextEditingController _purchasePrice;
   late final TextEditingController _sellPrice;
   late final TextEditingController _packSize;
+  late final String _initialSellGrossText;
   late int _vatRate;
   late bool _isWeighted;
   late bool _isActive;
-  bool _sellPriceIncludesVat = false;
 
   bool get _isEdit => widget.product != null;
 
@@ -68,9 +68,9 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
     _purchasePrice = TextEditingController(
       text: p != null && p.purchasePriceKurus > 0 ? Money.format(p.purchasePriceKurus) : '',
     );
-    _sellPrice = TextEditingController(
-      text: p != null && p.sellingPriceKurus > 0 ? Money.format(p.sellingPriceKurus) : '',
-    );
+    _initialSellGrossText =
+        p != null && p.sellingPriceKurus > 0 ? Money.format(p.sellingPriceWithVatKurus) : '';
+    _sellPrice = TextEditingController(text: _initialSellGrossText);
     _packSize = TextEditingController(text: p?.packSize?.toString() ?? '');
     _vatRate = p?.vatRate ?? 1;
     _isWeighted = p?.isWeighted ?? (parsedScale != null);
@@ -80,20 +80,6 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
   }
 
   void _onPriceChanged() => setState(() {});
-
-  void _toggleSellVatMode(bool includesVat) {
-    if (_sellPriceIncludesVat == includesVat) return;
-    final current = Money.parseToKurus(_sellPrice.text);
-    setState(() {
-      _sellPriceIncludesVat = includesVat;
-      if (current != null && current > 0) {
-        final converted = includesVat
-            ? Money.addVat(current, _vatRate)
-            : Money.netFromGross(current, _vatRate);
-        _sellPrice.text = Money.format(converted);
-      }
-    });
-  }
 
   @override
   void dispose() {
@@ -114,12 +100,14 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
     final purchaseKurus = purchaseText.isEmpty ? 0 : Money.parseToKurus(purchaseText)!;
     final sellText = _sellPrice.text.trim();
     final enteredSellKurus = sellText.isEmpty ? 0 : Money.parseToKurus(sellText)!;
-    final sellKurus = _sellPriceIncludesVat
-        ? Money.netFromGross(enteredSellKurus, _vatRate)
-        : enteredSellKurus;
-    final rawBarcode = _isEdit ? widget.product!.barcode : _barcode.text.trim();
-    // Yeni üründe 13 haneli terazi etiketi girildiyse 7 haneli ürün anahtarını sakla.
-    final scale = _isEdit ? null : ScaleBarcode.tryParse(rawBarcode);
+    final sellKurus = (_isEdit &&
+            sellText == _initialSellGrossText &&
+            _vatRate == widget.product!.vatRate)
+        ? widget.product!.sellingPriceKurus
+        : Money.netFromGross(enteredSellKurus, _vatRate);
+    final rawBarcode = _barcode.text.trim();
+    // 13 haneli terazi etiketi girildiyse 7 haneli ürün anahtarını sakla.
+    final scale = ScaleBarcode.tryParse(rawBarcode);
     Navigator.pop(
       context,
       Product(
@@ -164,51 +152,51 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
                     ),
                   ],
                   const SizedBox(height: 12),
-                  if (!_isEdit) ...[
-                    TextFormField(
-                      controller: _barcode,
-                      autofocus: _barcode.text.isEmpty,
-                      textInputAction: TextInputAction.next,
-                      decoration: InputDecoration(
-                        labelText: 'Barkod *',
-                        prefixIcon: const Icon(Icons.qr_code),
-                        suffixIcon: IconButton(
-                          tooltip: 'Kamera ile barkod okut',
-                          icon: const Icon(Icons.qr_code_scanner),
-                          onPressed: () async {
-                            final code = await scanSingleBarcode(context, title: 'Ürün Barkodu Okut');
-                            if (code == null || !mounted) return;
-                            final scale = ScaleBarcode.tryParse(code);
-                            setState(() {
-                              _barcode.text = scale?.productKey ?? code;
-                              if (scale != null) _isWeighted = true;
-                            });
-                          },
-                        ),
-                        border: const OutlineInputBorder(),
-                      ),
-                      validator: (v) =>
-                          (v == null || v.trim().isEmpty) ? 'Barkod zorunlu' : null,
-                    ),
-                    const SizedBox(height: 6),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: ActionChip(
-                        avatar: const Icon(Icons.tag, size: 18),
-                        label: const Text('Barkodsuz ürün (otomatik kod üret)'),
+                  TextFormField(
+                    controller: _barcode,
+                    autofocus: !_isEdit && _barcode.text.isEmpty,
+                    textInputAction: TextInputAction.next,
+                    decoration: InputDecoration(
+                      labelText: 'Barkod *',
+                      prefixIcon: const Icon(Icons.qr_code),
+                      suffixIcon: IconButton(
+                        tooltip: 'Kamera ile barkod okut',
+                        icon: const Icon(Icons.qr_code_scanner),
                         onPressed: () async {
-                          final code = await (widget.onGenerateInternalBarcode?.call() ??
-                              Future.value(
-                                '20${(DateTime.now().millisecondsSinceEpoch % 9000 + 1000)}',
-                              ));
-                          if (!mounted) return;
-                          setState(() => _barcode.text = code);
-                          _nameFocus.requestFocus();
+                          final code = await scanSingleBarcode(context, title: 'Ürün Barkodu Okut');
+                          if (code == null || !mounted) return;
+                          final scale = ScaleBarcode.tryParse(code);
+                          setState(() {
+                            _barcode.text = scale?.productKey ?? code;
+                            if (scale != null && (!_isEdit || p!.currentStock == 0)) {
+                              _isWeighted = true;
+                            }
+                          });
                         },
                       ),
+                      border: const OutlineInputBorder(),
                     ),
-                    const SizedBox(height: 8),
-                  ],
+                    validator: (v) =>
+                        (v == null || v.trim().isEmpty) ? 'Barkod zorunlu' : null,
+                  ),
+                  const SizedBox(height: 6),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: ActionChip(
+                      avatar: const Icon(Icons.tag, size: 18),
+                      label: const Text('Barkodsuz ürün (otomatik kod üret)'),
+                      onPressed: () async {
+                        final code = await (widget.onGenerateInternalBarcode?.call() ??
+                            Future.value(
+                              '20${(DateTime.now().millisecondsSinceEpoch % 9000 + 1000)}',
+                            ));
+                        if (!mounted) return;
+                        setState(() => _barcode.text = code);
+                        _nameFocus.requestFocus();
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 8),
                   TextFormField(
                     controller: _name,
                     focusNode: _nameFocus,
@@ -253,13 +241,9 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
                           inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
                           textInputAction: TextInputAction.next,
                           decoration: InputDecoration(
-                            labelText: _sellPriceIncludesVat
-                                ? (_isWeighted
-                                    ? 'Satış fiyatı (KDV dahil/kg)'
-                                    : 'Satış fiyatı (KDV dahil)')
-                                : (_isWeighted
-                                    ? 'Satış fiyatı (KDV hariç/kg)'
-                                    : 'Satış fiyatı (KDV hariç)'),
+                            labelText: _isWeighted
+                                ? 'Satış fiyatı (KDV dahil/kg)'
+                                : 'Satış fiyatı (KDV dahil)',
                             suffixText: _isWeighted ? '₺/kg' : '₺',
                             border: const OutlineInputBorder(),
                           ),
@@ -289,15 +273,6 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
                       if (n == null || n <= 0) return 'Geçersiz sayı';
                       return null;
                     },
-                  ),
-                  const SizedBox(height: 10),
-                  SegmentedButton<bool>(
-                    segments: const [
-                      ButtonSegment(value: false, label: Text('Satış KDV hariç')),
-                      ButtonSegment(value: true, label: Text('Satış KDV dahil')),
-                    ],
-                    selected: {_sellPriceIncludesVat},
-                    onSelectionChanged: (s) => _toggleSellVatMode(s.first),
                   ),
                   const SizedBox(height: 10),
                   Text('KDV oranı', style: theme.textTheme.labelLarge),
@@ -379,21 +354,12 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
       );
     }
     if (sellEntered != null && sellEntered > 0) {
-      if (_sellPriceIncludesVat) {
-        final net = Money.netFromGross(sellEntered, _vatRate);
-        final vat = sellEntered - net;
-        lines.add(
-          'Satış KDV hariç: ${Money.format(net, withSymbol: true)}$unitSuffix  •  '
-          'KDV (+%$_vatRate): ${Money.format(vat, withSymbol: true)}',
-        );
-      } else {
-        final vat = Money.vatFromNet(sellEntered, _vatRate);
-        final gross = sellEntered + vat;
-        lines.add(
-          'Satış KDV dahil (+%$_vatRate): ${Money.format(gross, withSymbol: true)}$unitSuffix '
-          '(KDV: ${Money.format(vat, withSymbol: true)})',
-        );
-      }
+      final net = Money.netFromGross(sellEntered, _vatRate);
+      final vat = sellEntered - net;
+      lines.add(
+        'Satış KDV hariç: ${Money.format(net, withSymbol: true)}$unitSuffix  •  '
+        'KDV (+%$_vatRate): ${Money.format(vat, withSymbol: true)}',
+      );
     }
     if (lines.isEmpty) return const [];
     return [
