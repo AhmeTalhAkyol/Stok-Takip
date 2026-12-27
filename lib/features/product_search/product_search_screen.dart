@@ -87,9 +87,13 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
   Future<void> _load([String? value]) async {
     final seq = ++_loadSeq;
     final repo = context.read<ProductRepository>();
+    final isAdmin = isAdminRole(context, listen: false);
     final q = (value ?? _controller.text).trim();
     setState(() => _loading = true);
-    final res = await repo.listAll(query: q, includeInactive: _includeInactive);
+    final res = await repo.listAll(
+      query: q,
+      includeInactive: isAdmin && _includeInactive,
+    );
     if (!mounted || seq != _loadSeq) return;
     final filtered = switch (_stockFilter) {
       _StockFilter.all => res,
@@ -459,6 +463,11 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
     } catch (_) {}
     if (sync != null) {
       await sync.trySyncOnRefresh();
+      if (mounted) {
+        try {
+          await context.read<RoleController>().reloadPinFromDb();
+        } catch (_) {}
+      }
     }
     if (mounted) await _load();
   }

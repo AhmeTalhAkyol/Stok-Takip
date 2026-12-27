@@ -49,20 +49,15 @@ class RoleController extends ChangeNotifier {
   Future<void> load() async {
     final rows = await _appDb.db.query(
       'app_state',
-      where: 'key IN (?, ?)',
-      whereArgs: [roleKey, pinHashKey],
+      columns: ['value'],
+      where: 'key = ?',
+      whereArgs: [pinHashKey],
     );
-    String? savedRole;
-    String? savedHash;
-    for (final r in rows) {
-      final k = r['key'] as String;
-      final v = r['value'] as String;
-      if (k == roleKey) savedRole = v;
-      if (k == pinHashKey) savedHash = v;
-    }
+    final savedHash = rows.isEmpty ? null : rows.first['value'] as String?;
     _pinHash = (savedHash != null && savedHash.isNotEmpty) ? savedHash : null;
-    // PIN tanımlıysa ve cihazda admin oturumu açıksa admin olarak devam et; yoksa kasiyer.
-    _role = (savedRole == 'admin' && hasPin) ? UserRole.admin : UserRole.cashier;
+    // Uygulama her açıldığında güvenli olarak Kasiyer modunda başlar;
+    // açık kaldığı sürece Admin girişi tekrar PIN sormaz.
+    _role = UserRole.cashier;
     notifyListeners();
   }
 
@@ -84,7 +79,6 @@ class RoleController extends ChangeNotifier {
     await _putState(pinDirtyKey, '1');
     if (switchToAdmin) {
       _role = UserRole.admin;
-      await _putState(roleKey, 'admin');
     }
     notifyListeners();
   }
@@ -95,10 +89,10 @@ class RoleController extends ChangeNotifier {
   }
 
   /// PIN doğruysa Admin modunu açar ve `true` döner.
+  /// Uygulama açık kaldığı sürece tekrar PIN sormaz; kapanıp açılınca sıfırlanır.
   Future<bool> unlockAdmin(String pin) async {
     if (!verifyPin(pin)) return false;
     _role = UserRole.admin;
-    await _putState(roleKey, 'admin');
     notifyListeners();
     return true;
   }
@@ -106,7 +100,6 @@ class RoleController extends ChangeNotifier {
   /// Cihazı Kasiyer moduna kilitler.
   Future<void> lockToCashier() async {
     _role = UserRole.cashier;
-    await _putState(roleKey, 'cashier');
     notifyListeners();
   }
 

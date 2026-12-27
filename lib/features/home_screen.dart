@@ -107,16 +107,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final isAdmin = isAdminRole(context);
     final destinations = isAdmin ? _destinations : _destinations.sublist(0, 2);
-    final pages = [
-      ProductSearchScreen(refreshTick: _searchRefreshTick),
-      SalesScreen(isActive: _index == 1),
-      if (isAdmin) ...[
-        ReceiptStartScreen(clockSyncTick: _clockSyncTick),
-        ReceiptHistoryScreen(refreshTick: _historyRefreshTick),
-        PriceHistoryScreen(refreshTick: _priceHistoryRefreshTick),
-      ],
-    ];
-    final activeIndex = _index >= pages.length ? 0 : _index;
+    final activeIndex = _index >= destinations.length ? 0 : _index;
     final wide = MediaQuery.sizeOf(context).width >= 700;
     return Scaffold(
       body: Row(
@@ -131,7 +122,20 @@ class _HomeScreenState extends State<HomeScreen> {
                   NavigationRailDestination(icon: d.icon, label: Text(d.label)),
               ],
             ),
-          Expanded(child: IndexedStack(index: activeIndex, children: pages)),
+          Expanded(
+            child: IndexedStack(
+              index: activeIndex,
+              children: [
+                ProductSearchScreen(refreshTick: _searchRefreshTick),
+                SalesScreen(isActive: activeIndex == 1),
+                if (isAdmin) ...[
+                  ReceiptStartScreen(clockSyncTick: _clockSyncTick),
+                  ReceiptHistoryScreen(refreshTick: _historyRefreshTick),
+                  PriceHistoryScreen(refreshTick: _priceHistoryRefreshTick),
+                ],
+              ],
+            ),
+          ),
         ],
       ),
       bottomNavigationBar: wide

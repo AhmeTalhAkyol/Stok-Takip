@@ -42,11 +42,11 @@ void main() {
     expect(await ctrl.unlockAdmin('1234'), isTrue);
     expect(ctrl.isAdmin, isTrue);
 
-    // Yeniden yuklemede (uygulama acilisinda) oturum ve PIN korunur
+    // Uygulama kapatilip yeniden acildiginda PIN korunur ama guvenli olarak Kasiyer baslar
     final reloaded = RoleController(db);
     await reloaded.load();
     expect(reloaded.hasPin, isTrue);
-    expect(reloaded.isAdmin, isTrue);
+    expect(reloaded.isAdmin, isFalse);
   });
 
   test('Kasiyer modunda rapor paylasim metni tahmini net kari gizler', () {
