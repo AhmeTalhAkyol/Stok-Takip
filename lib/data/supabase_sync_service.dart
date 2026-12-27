@@ -730,10 +730,19 @@ class SupabaseSyncService extends ChangeNotifier {
       config,
       'stock_adjustments?select=id,barcode,delta,reason,created_at&order=id.asc',
     );
-    final appSettings = await _fetchTableOptional(
-      config,
-      'app_settings?select=key,value&key=eq.admin_pin_hash',
-    );
+    List<Map<String, dynamic>>? appSettings;
+    try {
+      appSettings = await _fetchTable(
+        config,
+        'app_settings?select=key,value&key=eq.admin_pin_hash',
+      );
+    } on _SupabaseHttpException catch (e) {
+      final missingTable = e.statusCode == 404 ||
+          e.body.contains('PGRST205') ||
+          e.body.contains('42P01');
+      if (!missingTable) rethrow;
+      appSettings = null;
+    }
     final expenses = await _fetchTableOptional(
       config,
       'expenses?select=id,expense_date,category,amount_kurus,payment_method,note,is_deleted&order=id.asc',
@@ -973,7 +982,9 @@ class SupabaseSyncService extends ChangeNotifier {
       }
 
       // Buluttaki Admin PIN hash'ini yerel app_state'e uygula (yerelde kirli değilse).
-      if (appSettings.isNotEmpty) {
+      // Tablo mevcut ama bulutta admin_pin_hash silinmişse yereldeki önbelleği de temizle.
+      final remoteAppSettings = appSettings;
+      if (remoteAppSettings != null) {
         final dirtyPin = await txn.query(
           'app_state',
           columns: ['value'],
@@ -982,12 +993,20 @@ class SupabaseSyncService extends ChangeNotifier {
         );
         final isPinDirty = dirtyPin.isNotEmpty && dirtyPin.first['value'] == '1';
         if (!isPinDirty) {
-          final remotePinHash = (appSettings.first['value'] as String?)?.trim() ?? '';
-          if (remotePinHash.isNotEmpty) {
-            await txn.insert(
+          if (remoteAppSettings.isNotEmpty) {
+            final remotePinHash = (remoteAppSettings.first['value'] as String?)?.trim() ?? '';
+            if (remotePinHash.isNotEmpty) {
+              await txn.insert(
+                'app_state',
+                {'key': 'admin_pin_hash', 'value': remotePinHash},
+                conflictAlgorithm: ConflictAlgorithm.replace,
+              );
+            }
+          } else {
+            await txn.delete(
               'app_state',
-              {'key': 'admin_pin_hash', 'value': remotePinHash},
-              conflictAlgorithm: ConflictAlgorithm.replace,
+              where: 'key = ?',
+              whereArgs: ['admin_pin_hash'],
             );
           }
         }

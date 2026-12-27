@@ -723,4 +723,23 @@ void main() {
     final activeList = await products.listAll();
     expect(activeList.map((e) => e.product.barcode), ['HP-NEW']);
   });
+
+  test('buluttan admin_pin_hash silindiginde pullOnly yerel PIN onbellegini de temizler',
+      () async {
+    await db.db.insert('app_state', {'key': 'admin_pin_hash', 'value': 'old-hash'});
+
+    final mockClient = MockClient((request) async {
+      return http.Response(jsonEncode([]), 200);
+    });
+
+    final sync = SupabaseSyncService(db, client: mockClient);
+    await sync.pullOnly(const SupabaseConfig(url: 'https://demo.supabase.co', anonKey: 'anon-123'));
+
+    final rows = await db.db.query(
+      'app_state',
+      where: 'key = ?',
+      whereArgs: ['admin_pin_hash'],
+    );
+    expect(rows, isEmpty);
+  });
 }

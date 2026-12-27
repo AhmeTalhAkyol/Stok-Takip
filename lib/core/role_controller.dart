@@ -104,6 +104,7 @@ class RoleController extends ChangeNotifier {
   }
 
   /// Buluttan (Supabase `app_settings`) çekilen PIN hash'ini yerel belleğe yansıtır.
+  /// Bulutta PIN silindiyse bellekteki PIN de sıfırlanır ve Kasiyer moduna geçilir.
   Future<void> reloadPinFromDb() async {
     final rows = await _appDb.db.query(
       'app_state',
@@ -111,9 +112,13 @@ class RoleController extends ChangeNotifier {
       where: 'key = ?',
       whereArgs: [pinHashKey],
     );
-    final latest = rows.isEmpty ? null : rows.first['value'] as String?;
-    if (latest != null && latest.isNotEmpty && latest != _pinHash) {
+    final raw = rows.isEmpty ? null : rows.first['value'] as String?;
+    final latest = (raw != null && raw.isNotEmpty) ? raw : null;
+    if (latest != _pinHash) {
       _pinHash = latest;
+      if (!hasPin && _role == UserRole.admin) {
+        _role = UserRole.cashier;
+      }
       notifyListeners();
     }
   }
