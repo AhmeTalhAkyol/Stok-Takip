@@ -81,7 +81,7 @@ class BarcodeValidator {
 /// ardından aynı barkodun tekrar tetiklenmesini engeller.
 class BarcodeStabilizer {
   BarcodeStabilizer({
-    this.confirmWindow = const Duration(milliseconds: 900),
+    this.confirmWindow = const Duration(milliseconds: 1600),
     this.duplicateCooldown = const Duration(milliseconds: 3500),
   });
 
@@ -168,10 +168,17 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> {
         final h = constraints.maxHeight;
         final boxW = (w * 0.84).clamp(160.0, 420.0);
         final boxH = (h * 0.48).clamp(90.0, 200.0);
-        final scanRect = Rect.fromCenter(
+        final visualRect = Rect.fromCenter(
           center: Offset(w / 2, h / 2),
           width: boxW,
           height: boxH,
+        );
+        // Gerçek tarama penceresini görsel çerçeveden biraz daha geniş tut ki
+        // barkodun sol/sağ sessiz bölgeleri (quiet zone) kesilmesin.
+        final detectRect = Rect.fromCenter(
+          center: Offset(w / 2, h / 2),
+          width: (w * 0.94).clamp(boxW, w),
+          height: (h * 0.72).clamp(boxH, h),
         );
 
         return ClipRect(
@@ -180,7 +187,7 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> {
             children: [
               MobileScanner(
                 controller: widget.controller,
-                scanWindow: scanRect,
+                scanWindow: detectRect,
                 onDetect: (capture) {
                   final code = BarcodeValidator.pickValidCode(capture);
                   if (code == null) return;
@@ -202,7 +209,7 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> {
               IgnorePointer(
                 child: CustomPaint(
                   painter: _ScanWindowPainter(
-                    rect: scanRect,
+                    rect: visualRect,
                     borderColor: Theme.of(context).colorScheme.primary,
                   ),
                 ),
