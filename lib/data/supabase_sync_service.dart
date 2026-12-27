@@ -579,7 +579,7 @@ class SupabaseSyncService extends ChangeNotifier {
         'stock_adjustments',
         'id',
         body,
-        resolution: 'ignore-duplicates',
+        resolution: 'merge-duplicates',
       );
     }
 
@@ -867,8 +867,51 @@ class SupabaseSyncService extends ChangeNotifier {
             'reason': (a['reason'] as String?) ?? 'opening',
             'created_at': DateTime.parse(a['created_at'] as String).toLocal().toIso8601String(),
           },
-          conflictAlgorithm: ConflictAlgorithm.ignore,
+          conflictAlgorithm: ConflictAlgorithm.replace,
         );
+      }
+
+      // Buluttan silinen ürünleri yerelden temizle (yalnızca buluttan ürün listesi geldiyse
+      // ve ürün yerelde yeni eklenmemiş / düzenlenmemişse).
+      if (products.isNotEmpty) {
+        final remoteBarcodes = {for (final p in products) p['barcode'] as String};
+        final localCleanRows = await txn.query(
+          'products',
+          columns: ['barcode'],
+          where: 'is_dirty = 0',
+        );
+        for (final row in localCleanRows) {
+          final localBarcode = row['barcode'] as String;
+          if (remoteBarcodes.contains(localBarcode)) continue;
+          final hasEntries = (await txn.rawQuery(
+                'SELECT 1 FROM stock_entries WHERE barcode = ? LIMIT 1',
+                [localBarcode],
+              ))
+              .isNotEmpty;
+          final hasSales = !hasEntries &&
+              (await txn.rawQuery(
+                'SELECT 1 FROM sale_items WHERE barcode = ? LIMIT 1',
+                [localBarcode],
+              ))
+                  .isNotEmpty;
+          final hasAdj = !hasEntries &&
+              !hasSales &&
+              (await txn.rawQuery(
+                'SELECT 1 FROM stock_adjustments WHERE barcode = ? LIMIT 1',
+                [localBarcode],
+              ))
+                  .isNotEmpty;
+          if (!hasEntries && !hasSales && !hasAdj) {
+            await txn.delete('products', where: 'barcode = ?', whereArgs: [localBarcode]);
+          } else {
+            await txn.update(
+              'products',
+              {'is_active': 0, 'is_dirty': 0},
+              where: 'barcode = ?',
+              whereArgs: [localBarcode],
+            );
+          }
+        }
       }
     });
 

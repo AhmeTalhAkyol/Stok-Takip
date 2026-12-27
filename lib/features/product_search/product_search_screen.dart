@@ -9,6 +9,8 @@ import '../../core/barcode_scanner_view.dart';
 import '../../core/money.dart';
 import '../../core/scale_barcode.dart';
 import '../../core/theme_controller.dart';
+import '../../core/update_checker.dart';
+import '../../data/app_database.dart';
 import '../../data/product_repository.dart';
 import '../../data/supabase_sync_service.dart';
 import '../../domain/models.dart';
@@ -168,6 +170,39 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
     }
   }
 
+  Future<void> _checkUpdateManually() async {
+    final appDb = context.read<AppDatabase>();
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text('Güncelleme kontrol ediliyor...'),
+        duration: Duration(seconds: 2),
+      ),
+    );
+    final res = await UpdateChecker.checkForUpdate();
+    if (!mounted) return;
+    messenger.hideCurrentSnackBar();
+    if (res.status == UpdateCheckStatus.available && res.update != null) {
+      await showUpdateDialog(
+        context,
+        info: res.update!,
+        currentVersion: res.currentVersion,
+        appDb: appDb,
+        allowSkip: false,
+      );
+    } else if (res.status == UpdateCheckStatus.upToDate) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Uygulama güncel (v${res.currentVersion}).')),
+      );
+    } else {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Güncelleme kontrol edilemedi. İnternet bağlantınızı kontrol edin.'),
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -194,6 +229,10 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
             tooltip: 'Araçlar',
             icon: const Icon(Icons.more_vert),
             onSelected: (action) async {
+              if (action == 'update') {
+                await _checkUpdateManually();
+                return;
+              }
               Widget? page;
               switch (action) {
                 case 'adjustments':
@@ -257,6 +296,15 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
                   contentPadding: EdgeInsets.zero,
                   leading: Icon(Icons.import_export),
                   title: Text('Veri Aktarımı & Yedekle'),
+                ),
+              ),
+              PopupMenuItem(
+                value: 'update',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.system_update_outlined),
+                  title: Text('Güncelleme Kontrol Et'),
                 ),
               ),
             ],

@@ -126,10 +126,21 @@ begin
      where barcode = new.barcode;
     return new;
   elsif (tg_op = 'UPDATE') then
-    update public.products
-       set current_stock = current_stock + (new.quantity - old.quantity),
-           updated_at = now()
-     where barcode = new.barcode;
+    if (old.barcode <> new.barcode) then
+      update public.products
+         set current_stock = current_stock - old.quantity,
+             updated_at = now()
+       where barcode = old.barcode;
+      update public.products
+         set current_stock = current_stock + new.quantity,
+             updated_at = now()
+       where barcode = new.barcode;
+    elsif (new.quantity <> old.quantity) then
+      update public.products
+         set current_stock = current_stock + (new.quantity - old.quantity),
+             updated_at = now()
+       where barcode = new.barcode;
+    end if;
     return new;
   elsif (tg_op = 'DELETE') then
     update public.products
@@ -156,6 +167,8 @@ security invoker
 set search_path = ''
 as $$
 declare
+  v_old_net integer;
+  v_new_net integer;
   v_delta integer;
 begin
   if (tg_op = 'INSERT') then
@@ -168,12 +181,29 @@ begin
     end if;
     return new;
   elsif (tg_op = 'UPDATE') then
-    v_delta := new.returned_quantity - old.returned_quantity;
-    if v_delta <> 0 then
-      update public.products
-         set current_stock = current_stock + v_delta,
-             updated_at = now()
-       where barcode = new.barcode;
+    v_old_net := old.quantity - old.returned_quantity;
+    v_new_net := new.quantity - new.returned_quantity;
+    if (old.barcode <> new.barcode) then
+      if v_old_net <> 0 then
+        update public.products
+           set current_stock = current_stock + v_old_net,
+               updated_at = now()
+         where barcode = old.barcode;
+      end if;
+      if v_new_net <> 0 then
+        update public.products
+           set current_stock = current_stock - v_new_net,
+               updated_at = now()
+         where barcode = new.barcode;
+      end if;
+    else
+      v_delta := new.returned_quantity - old.returned_quantity;
+      if v_delta <> 0 then
+        update public.products
+           set current_stock = current_stock + v_delta,
+               updated_at = now()
+         where barcode = new.barcode;
+      end if;
     end if;
     return new;
   elsif (tg_op = 'DELETE') then
@@ -192,7 +222,7 @@ $$;
 
 drop trigger if exists trg_sale_items_delta on public.sale_items;
 create trigger trg_sale_items_delta
-after insert or update of returned_quantity or delete on public.sale_items
+after insert or update of returned_quantity, barcode or delete on public.sale_items
 for each row execute function public.apply_sale_item_delta();
 
 -- Satış iptal/iade (DELETE yerine soft-cancel): is_cancelled false -> true olunca
@@ -232,6 +262,23 @@ begin
            updated_at = now()
      where barcode = new.barcode;
     return new;
+  elsif (tg_op = 'UPDATE') then
+    if (old.barcode <> new.barcode) then
+      update public.products
+         set current_stock = current_stock - old.delta,
+             updated_at = now()
+       where barcode = old.barcode;
+      update public.products
+         set current_stock = current_stock + new.delta,
+             updated_at = now()
+       where barcode = new.barcode;
+    elsif (new.delta <> old.delta) then
+      update public.products
+         set current_stock = current_stock + (new.delta - old.delta),
+             updated_at = now()
+       where barcode = new.barcode;
+    end if;
+    return new;
   elsif (tg_op = 'DELETE') then
     update public.products
        set current_stock = current_stock - old.delta,
@@ -245,7 +292,7 @@ $$;
 
 drop trigger if exists trg_stock_adjustments_delta on public.stock_adjustments;
 create trigger trg_stock_adjustments_delta
-after insert or delete on public.stock_adjustments
+after insert or update or delete on public.stock_adjustments
 for each row execute function public.apply_stock_adjustment_delta();
 
 alter table public.products disable row level security;

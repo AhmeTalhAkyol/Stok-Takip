@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/trusted_clock.dart';
+import '../core/update_checker.dart';
 import '../data/app_database.dart';
 import '../data/supabase_sync_service.dart';
 import 'price_history/price_history_screen.dart';
@@ -31,8 +32,28 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     // Supabase yapılandırıldıysa açılışta ve 2 dakikada bir arka planda senkronize et.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _runAutoSync());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _runAutoSync();
+      _checkAppUpdate();
+    });
     _syncTimer = Timer.periodic(const Duration(minutes: 2), (_) => _runAutoSync());
+  }
+
+  Future<void> _checkAppUpdate() async {
+    if (!mounted) return;
+    final appDb = context.read<AppDatabase>();
+    final res = await UpdateChecker.checkForUpdate();
+    if (!mounted || res.status != UpdateCheckStatus.available || res.update == null) {
+      return;
+    }
+    final dismissed = await UpdateChecker.getDismissedTag(appDb);
+    if (!mounted || dismissed == res.update!.tagName) return;
+    await showUpdateDialog(
+      context,
+      info: res.update!,
+      currentVersion: res.currentVersion,
+      appDb: appDb,
+    );
   }
 
   @override

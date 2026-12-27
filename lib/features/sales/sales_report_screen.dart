@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../core/day_cutoff_store.dart';
 import '../../core/money.dart';
@@ -9,6 +11,7 @@ import '../../core/trusted_clock.dart';
 import '../../data/sale_repository.dart';
 import '../../data/supabase_sync_service.dart';
 import '../../domain/models.dart';
+import 'sales_report_formatter.dart';
 
 enum ReportPeriod { today, week, month }
 
@@ -517,6 +520,100 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
     await _load();
   }
 
+  String _currentPeriodTitle() => switch (_period) {
+        ReportPeriod.today => 'Gün Sonu Raporu',
+        ReportPeriod.week => 'Son 7 Gün Satış Raporu',
+        ReportPeriod.month => _selectedMonth == null
+            ? 'Aylık Satış Raporu'
+            : '${_formatSalesMonth(_selectedMonth!)} Satış Raporu',
+      };
+
+  Future<void> _shareReport() async {
+    final s = _summary;
+    final from = _rangeFrom;
+    final to = _rangeTo;
+    if (s == null || from == null || to == null) return;
+
+    final title = _currentPeriodTitle();
+    final text = formatSalesReportText(
+      periodTitle: title,
+      from: from,
+      to: to,
+      summary: s,
+      sales: _sales,
+    );
+    final messenger = ScaffoldMessenger.of(context);
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (ctx) {
+        final theme = Theme.of(ctx);
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Raporu Paylaş', style: theme.textTheme.titleMedium),
+              const SizedBox(height: 8),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 340),
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: SingleChildScrollView(
+                    child: SelectableText(
+                      text,
+                      style: theme.textTheme.bodySmall?.copyWith(height: 1.45),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        await Clipboard.setData(ClipboardData(text: text));
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        messenger.showSnackBar(
+                          const SnackBar(content: Text('Rapor metni panoya kopyalandı.')),
+                        );
+                      },
+                      icon: const Icon(Icons.copy),
+                      label: const Text('Kopyala'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 2,
+                    child: FilledButton.icon(
+                      onPressed: () async {
+                        Navigator.pop(ctx);
+                        await SharePlus.instance.share(
+                          ShareParams(text: text, subject: 'Stok Takip — $title'),
+                        );
+                      },
+                      icon: const Icon(Icons.share),
+                      label: const Text('Paylaş (WhatsApp vb.)'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -527,6 +624,11 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
       appBar: AppBar(
         title: const Text('Satış & Gün Sonu Raporu'),
         actions: [
+          IconButton(
+            tooltip: 'Raporu Paylaş',
+            icon: const Icon(Icons.share_outlined),
+            onPressed: _loading || s == null ? null : _shareReport,
+          ),
           IconButton(
             tooltip: 'Gün Sonu Ayarları',
             icon: const Icon(Icons.schedule),

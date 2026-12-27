@@ -128,8 +128,17 @@ class ProductRepository {
         where: 'barcode = ?',
         whereArgs: [previousBarcode],
       );
-      await txn.delete(
+      // Eski barkodu silmek yerine pasife al ve is_dirty=1 işaretle:
+      // Supabase'de DELETE yasak olduğu için eski barkod bulutta da is_active=false
+      // olur ve diğer telefonlara senkronize edildiğinde geri dirilmez.
+      await txn.update(
         'products',
+        {
+          'is_active': 0,
+          'current_stock': 0,
+          'updated_at': nowUtc,
+          'is_dirty': 1,
+        },
         where: 'barcode = ?',
         whereArgs: [previousBarcode],
       );

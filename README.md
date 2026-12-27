@@ -17,7 +17,7 @@ Perakende işletmeler, aktarlar ve marketler için geliştirilmiş **çevrim dı
   - Seri barkod okutma, isimle ürün arama, barkodsuz kiloluk ürünlerde **gram veya fiyat (₺) üzerinden** satış girişi, **sepetteki satırları düzenleme** (miktar/ağırlık, birim fiyat, KDV, silme), **sepet bekletme (askıya alma)**, nakit / kredi kartı seçimi, akıllı fiyat düzleme (`61 -> 60 ₺`, `1.535 -> 1.500 ₺`) ve hızlı indirim butonları (`-1 ₺`, `-5 ₺`, `-10 ₺`).
   - **Kısmi ve tam satış iptal/iade** (iade edilen stoklar otomatik geri eklenir, raporlar güncellenir).
   - İnternet saati (`TrustedClock`) ile cihaz saatinden bağımsız doğru zaman kaydı.
-  - Özelleştirilebilir gün sonu kesim saati (varsayılan `22:00`) veya manuel **"Şimdi Gün Sonu Kapat"**, günlük / 7 günlük / aylık satış, ürün bazında kg/adet ve tahmini net kâr raporları.
+  - Özelleştirilebilir gün sonu kesim saati (varsayılan `22:00`) veya manuel **"Şimdi Gün Sonu Kapat"**, günlük / 7 günlük / aylık satış, ürün bazında kg/adet, tahmini net kâr raporları ve **tek tıkla WhatsApp / metin paylaşımı**.
 - **Mal Kabul, SKT & Fiş/Fatura Yönetimi**
   - Adetli ve kiloluk (terazi) ürünlerde mal kabul, otomatik taslak kaydetme (uygulama kapansa bile kaybolmaz), fiş dip toplamı doğrulama ve tek SQLite transaction ile atomik stok artışı.
   - **Fiş/fatura fotoğrafı** ekleme (Supabase Storage senkronizasyonlu), onaylanan fiş/fatura başlık ve satır düzeltme, aylık filtreleme ve **Tedarikçi Özeti**.
@@ -27,9 +27,10 @@ Perakende işletmeler, aktarlar ve marketler için geliştirilmiş **çevrim dı
   - Etkileşimli **Sütun Eşleştirme & Önizleme** ekranı, KDV dahil/hariç otomatik dönüştürme, Türkçe Excel uyumlu UTF-8 BOM CSV dışa aktarma ve tam veritabanı JSON yedekleme/geri yükleme.
 - **Çoklu Cihaz Uyumlu Supabase Senkronizasyonu**
   - Çakışmasız trigger tabanlı stok modeli (`stock_entries`, `sale_items`, `stock_adjustments` üzerinden atomik artırım/azaltım) ve kirli kayıt (`is_dirty`) çakışma koruması.
-  - `Range` başlığıyla 1000+ satır sayfalama ve 500'lü paket gönderimi, otomatik arka plan eşitleme ve API üzerinden silme/truncate koruması.
-- **Arayüz**
+  - `Range` başlığıyla 1000+ satır sayfalama ve 500'lü paket gönderimi, otomatik arka plan eşitleme, buluttan silinen ürünlerin diğer cihazlardan otomatik temizlenmesi, çakışmasız barkod değişikliği senkronu ve API üzerinden silme/truncate koruması.
+- **Arayüz & Güncelleme**
   - Material 3, açık / karanlık / sistem teması, telefon ve tablet uyumlu düzen.
+  - **Uygulama İçi Güncelleme Bildirimi:** GitHub Releases üzerinden yeni sürüm kontrolü ve tek tıkla APK indirme.
 
 ## Kurulum & Çalıştırma
 
@@ -79,5 +80,5 @@ lib/
     └── data_transfer/   # Excel/CSV sütun eşleştirme, JSON yedekleme, Supabase senkronizasyonu
 supabase/
 └── schema.sql   # PostgreSQL tabloları, stok/iptal trigger'ları ve silme koruması
-test/            # Birim ve widget testleri (85 test)
+test/            # Birim ve widget testleri (92 test)
 ```

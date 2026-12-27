@@ -122,7 +122,9 @@ void main() {
         oldBarcode: '0001',
       );
 
-      expect(await repo.getByBarcode('0001'), isNull);
+      final oldProd = (await repo.getByBarcode('0001'))!;
+      expect(oldProd.isActive, isFalse);
+      expect(oldProd.currentStock, 0);
       final moved = (await repo.getByBarcode('8690000009999'))!;
       expect(moved.name, 'Süt 1L Yeni');
       expect(moved.currentStock, 15);

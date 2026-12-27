@@ -607,4 +607,120 @@ void main() {
     expect(items.first['returned_quantity'], 1);
     expect(items.first['is_dirty'], 1);
   });
+
+  test('pullOnly bulutta artik olmayan temiz yerel urunu siler, yerel dirty urunu korur',
+      () async {
+    // Daha once buluttan gelmis (is_dirty = 0) iki urun + yerelde yeni eklenmis (is_dirty = 1) bir urun
+    await db.db.insert('products', {
+      'barcode': 'KEEP-1',
+      'name': 'Bulutta Kalan',
+      'selling_price_kurus': 1000,
+      'current_stock': 5,
+      'is_active': 1,
+      'is_dirty': 0,
+    });
+    await db.db.insert('products', {
+      'barcode': 'DELETED-REMOTE',
+      'name': 'Supabase Den Silinen',
+      'selling_price_kurus': 2000,
+      'current_stock': 0,
+      'is_active': 1,
+      'is_dirty': 0,
+    });
+    await products.insert(const Product(
+      barcode: 'NEW-LOCAL',
+      name: 'Yeni Yerel Urun',
+      sellingPriceKurus: 3000,
+    ));
+
+    final mockClient = MockClient((request) async {
+      if (request.method == 'GET' && request.url.path.endsWith('/products')) {
+        return http.Response(
+          jsonEncode([
+            {
+              'barcode': 'KEEP-1',
+              'name': 'Bulutta Kalan',
+              'selling_price_kurus': 1000,
+              'current_stock': 5,
+              'is_active': true,
+            },
+          ]),
+          200,
+        );
+      }
+      return http.Response(jsonEncode([]), 200);
+    });
+
+    final sync = SupabaseSyncService(db, client: mockClient);
+    await sync.pullOnly(const SupabaseConfig(url: 'https://demo.supabase.co', anonKey: 'anon-123'));
+
+    expect(await products.getByBarcode('KEEP-1'), isNotNull);
+    expect(await products.getByBarcode('DELETED-REMOTE'), isNull);
+    expect(await products.getByBarcode('NEW-LOCAL'), isNotNull);
+  });
+
+  test('barkod degistirilince eski barkod buluta is_active=false olarak gonderilir', () async {
+    await db.db.insert('products', {
+      'barcode': 'HP-OLD',
+      'name': 'H.P KREM',
+      'selling_price_kurus': 10000,
+      'current_stock': 4,
+      'is_active': 1,
+      'is_dirty': 0,
+      'updated_at': '2026-12-20T00:00:00Z',
+    });
+
+    await products.update(
+      const Product(
+        barcode: 'HP-NEW',
+        name: 'H.P KREM',
+        sellingPriceKurus: 10000,
+      ),
+      oldBarcode: 'HP-OLD',
+    );
+
+    final postedProducts = <Map<String, dynamic>>[];
+    final mockClient = MockClient((request) async {
+      if (request.method == 'POST') {
+        if (request.url.path.endsWith('/products')) {
+          final list = jsonDecode(request.body) as List<dynamic>;
+          postedProducts.addAll(list.cast<Map<String, dynamic>>());
+        }
+        return http.Response('', 201);
+      }
+      if (request.method == 'GET' && request.url.path.endsWith('/products')) {
+        return http.Response(
+          jsonEncode([
+            {
+              'barcode': 'HP-OLD',
+              'name': 'H.P KREM',
+              'selling_price_kurus': 10000,
+              'current_stock': 0,
+              'is_active': false,
+            },
+            {
+              'barcode': 'HP-NEW',
+              'name': 'H.P KREM',
+              'selling_price_kurus': 10000,
+              'current_stock': 4,
+              'is_active': true,
+            },
+          ]),
+          200,
+        );
+      }
+      return http.Response(jsonEncode([]), 200);
+    });
+
+    final sync = SupabaseSyncService(db, client: mockClient);
+    await sync.syncAll(const SupabaseConfig(url: 'https://demo.supabase.co', anonKey: 'anon-123'));
+
+    final oldSent = postedProducts.firstWhere((p) => p['barcode'] == 'HP-OLD');
+    final newSent = postedProducts.firstWhere((p) => p['barcode'] == 'HP-NEW');
+    expect(oldSent['is_active'], isFalse);
+    expect(newSent['is_active'], isTrue);
+
+    final activeList = await products.listAll();
+    expect(activeList.map((e) => e.product.barcode), ['HP-NEW']);
+  });
 }
