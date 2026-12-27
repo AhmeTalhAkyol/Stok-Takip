@@ -6,6 +6,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../core/day_cutoff_store.dart';
 import '../../core/money.dart';
+import '../../core/role_controller.dart';
 import '../../core/scale_barcode.dart';
 import '../../core/trusted_clock.dart';
 import '../../data/sale_repository.dart';
@@ -534,6 +535,7 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
     final to = _rangeTo;
     if (s == null || from == null || to == null) return;
 
+    final isAdmin = isAdminRole(context, listen: false);
     final title = _currentPeriodTitle();
     final text = formatSalesReportText(
       periodTitle: title,
@@ -541,6 +543,7 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
       to: to,
       summary: s,
       sales: _sales,
+      includeProfit: isAdmin,
     );
     final messenger = ScaffoldMessenger.of(context);
 
@@ -616,6 +619,7 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isAdmin = isAdminRole(context);
     final theme = Theme.of(context);
     final s = _summary;
     final df = DateFormat('dd.MM HH:mm');
@@ -629,11 +633,12 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
             icon: const Icon(Icons.share_outlined),
             onPressed: _loading || s == null ? null : _shareReport,
           ),
-          IconButton(
-            tooltip: 'Gün Sonu Ayarları',
-            icon: const Icon(Icons.schedule),
-            onPressed: _openCutoffSettings,
-          ),
+          if (isAdmin)
+            IconButton(
+              tooltip: 'Gün Sonu Ayarları',
+              icon: const Icon(Icons.schedule),
+              onPressed: _openCutoffSettings,
+            ),
         ],
       ),
       body: Align(
@@ -691,12 +696,13 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
                           style: theme.textTheme.bodySmall,
                         ),
                       ),
-                      TextButton.icon(
-                        onPressed: _openCutoffSettings,
-                        icon: const Icon(Icons.tune, size: 16),
-                        label: const Text('Ayarla'),
-                        style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                      ),
+                      if (isAdmin)
+                        TextButton.icon(
+                          onPressed: _openCutoffSettings,
+                          icon: const Icon(Icons.tune, size: 16),
+                          label: const Text('Ayarla'),
+                          style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                        ),
                     ],
                   ),
                 ),
@@ -755,7 +761,7 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
                                       : null,
                                   bold: true,
                                 ),
-                                if (s.totalCostKurus > 0) ...[
+                                if (isAdmin && s.totalCostKurus > 0) ...[
                                   const Divider(height: 20),
                                   _row(
                                     'Toplam maliyet (alış)',
@@ -826,7 +832,7 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
                                       Money.format(item.totalRevenueKurus, withSymbol: true),
                                       style: theme.textTheme.bodySmall,
                                     ),
-                                    if (item.totalCostKurus > 0)
+                                    if (isAdmin && item.totalCostKurus > 0)
                                       Text(
                                         'Kâr: ${item.profitKurus > 0 ? '+' : ''}'
                                         '${Money.format(item.profitKurus, withSymbol: true)}',

@@ -583,6 +583,49 @@ class SupabaseSyncService extends ChangeNotifier {
       );
     }
 
+    // Admin PIN hash'i yerelde değiştirildiyse buluta (app_settings) gönder.
+    final pinDirtyRows = await _appDb.db.query(
+      'app_state',
+      columns: ['value'],
+      where: 'key = ?',
+      whereArgs: ['admin_pin_hash_dirty'],
+    );
+    if (pinDirtyRows.isNotEmpty && pinDirtyRows.first['value'] == '1') {
+      final pinRows = await _appDb.db.query(
+        'app_state',
+        columns: ['value'],
+        where: 'key = ?',
+        whereArgs: ['admin_pin_hash'],
+      );
+      if (pinRows.isNotEmpty) {
+        try {
+          await _postRows(
+            config,
+            'app_settings',
+            'key',
+            [
+              {
+                'key': 'admin_pin_hash',
+                'value': pinRows.first['value'],
+                'updated_at': TrustedClock.now().toUtc().toIso8601String(),
+              },
+            ],
+            resolution: 'merge-duplicates',
+          );
+          await _appDb.db.insert(
+            'app_state',
+            {'key': 'admin_pin_hash_dirty', 'value': '0'},
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        } on _SupabaseHttpException catch (e) {
+          final missingTable = e.statusCode == 404 ||
+              e.body.contains('PGRST205') ||
+              e.body.contains('42P01');
+          if (!missingTable) rethrow;
+        }
+      }
+    }
+
     return (products.length, receipts.length, entries.length, sales.length);
   }
 
@@ -636,6 +679,10 @@ class SupabaseSyncService extends ChangeNotifier {
     final adjustments = await _fetchTableOptional(
       config,
       'stock_adjustments?select=id,barcode,delta,reason,created_at&order=id.asc',
+    );
+    final appSettings = await _fetchTableOptional(
+      config,
+      'app_settings?select=key,value&key=eq.admin_pin_hash',
     );
 
     await _appDb.db.transaction((txn) async {
@@ -869,6 +916,27 @@ class SupabaseSyncService extends ChangeNotifier {
           },
           conflictAlgorithm: ConflictAlgorithm.replace,
         );
+      }
+
+      // Buluttaki Admin PIN hash'ini yerel app_state'e uygula (yerelde kirli değilse).
+      if (appSettings.isNotEmpty) {
+        final dirtyPin = await txn.query(
+          'app_state',
+          columns: ['value'],
+          where: 'key = ?',
+          whereArgs: ['admin_pin_hash_dirty'],
+        );
+        final isPinDirty = dirtyPin.isNotEmpty && dirtyPin.first['value'] == '1';
+        if (!isPinDirty) {
+          final remotePinHash = (appSettings.first['value'] as String?)?.trim() ?? '';
+          if (remotePinHash.isNotEmpty) {
+            await txn.insert(
+              'app_state',
+              {'key': 'admin_pin_hash', 'value': remotePinHash},
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+          }
+        }
       }
 
       // Buluttan silinen ürünleri yerelden temizle (yalnızca buluttan ürün listesi geldiyse

@@ -13,6 +13,7 @@ String formatSalesReportText({
   required SalesReportSummary summary,
   List<SaleHistoryItem> sales = const [],
   int topProductsLimit = 10,
+  bool includeProfit = true,
 }) {
   final df = DateFormat('dd.MM.yyyy HH:mm');
   final cancelledCount = sales.where((s) => s.sale.isCancelled).length;
@@ -56,7 +57,7 @@ String formatSalesReportText({
       '${breakdown.isEmpty ? '' : ' ($breakdown)'}',
     );
   }
-  if (summary.costedRevenueKurus > 0) {
+  if (includeProfit && summary.costedRevenueKurus > 0) {
     final profit = summary.estimatedProfitKurus;
     final sign = profit > 0 ? '+' : '';
     final note = summary.uncostedItemCount > 0

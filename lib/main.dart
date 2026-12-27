@@ -3,6 +3,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 
 import 'core/day_cutoff_store.dart';
+import 'core/role_controller.dart';
 import 'core/theme_controller.dart';
 import 'core/trusted_clock.dart';
 import 'data/app_database.dart';
@@ -20,7 +21,13 @@ Future<void> main() async {
   await TrustedClock.loadSavedOffset(db);
   final themeController = ThemeController(db);
   await themeController.load();
-  runApp(StokTakipApp(db: db, themeController: themeController));
+  final roleController = RoleController(db);
+  await roleController.load();
+  runApp(StokTakipApp(
+    db: db,
+    themeController: themeController,
+    roleController: roleController,
+  ));
 }
 
 class StokTakipApp extends StatelessWidget {
@@ -28,10 +35,12 @@ class StokTakipApp extends StatelessWidget {
     super.key,
     required this.db,
     required this.themeController,
+    required this.roleController,
   });
 
   final AppDatabase db;
   final ThemeController themeController;
+  final RoleController roleController;
 
   @override
   Widget build(BuildContext context) {
@@ -39,6 +48,7 @@ class StokTakipApp extends StatelessWidget {
       providers: [
         Provider<AppDatabase>.value(value: db),
         ChangeNotifierProvider<ThemeController>.value(value: themeController),
+        ChangeNotifierProvider<RoleController>.value(value: roleController),
         Provider(create: (_) => ProductRepository(db)),
         Provider(create: (_) => ReceiptRepository(db)),
         Provider(create: (_) => SaleRepository(db)),

@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/barcode_scanner_view.dart';
 import '../../core/money.dart';
+import '../../core/role_controller.dart';
 import '../../core/scale_barcode.dart';
 import '../../core/scan_beep.dart';
 import '../../data/product_repository.dart';
@@ -167,14 +168,17 @@ class _SalesScreenState extends State<SalesScreen> {
 
     if (product == null) {
       _busy = false;
+      final isAdmin = isAdminRole(context, listen: false);
       messenger.hideCurrentSnackBar();
       messenger.showSnackBar(
         SnackBar(
           content: Text('Ürün bulunamadı: $lookupBarcode'),
-          action: SnackBarAction(
-            label: 'Hızlı Ekle',
-            onPressed: () => _quickCreateAndAdd(rawCode),
-          ),
+          action: isAdmin
+              ? SnackBarAction(
+                  label: 'Hızlı Ekle',
+                  onPressed: () => _quickCreateAndAdd(rawCode),
+                )
+              : null,
         ),
       );
       return;

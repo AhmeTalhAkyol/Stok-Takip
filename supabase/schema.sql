@@ -302,6 +302,13 @@ alter table public.sales disable row level security;
 alter table public.sale_items disable row level security;
 alter table public.stock_adjustments disable row level security;
 
+create table if not exists public.app_settings (
+  key text primary key,
+  value text not null,
+  updated_at timestamptz not null default now()
+);
+alter table public.app_settings disable row level security;
+
 -- Veritabanını yanlışlıkla veya API üzerinden silinmekten koru:
 -- İstemci (anon/authenticated) ekleme, güncelleme ve okuma yapabilir; DELETE/TRUNCATE yasaktır.
 revoke delete, truncate on
@@ -310,5 +317,6 @@ revoke delete, truncate on
   public.stock_entries,
   public.sales,
   public.sale_items,
-  public.stock_adjustments
+  public.stock_adjustments,
+  public.app_settings
 from anon, authenticated;

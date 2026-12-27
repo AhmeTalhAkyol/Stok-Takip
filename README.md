@@ -28,7 +28,8 @@ Perakende işletmeler, aktarlar ve marketler için geliştirilmiş **çevrim dı
 - **Çoklu Cihaz Uyumlu Supabase Senkronizasyonu**
   - Çakışmasız trigger tabanlı stok modeli (`stock_entries`, `sale_items`, `stock_adjustments` üzerinden atomik artırım/azaltım) ve kirli kayıt (`is_dirty`) çakışma koruması.
   - `Range` başlığıyla 1000+ satır sayfalama ve 500'lü paket gönderimi, otomatik arka plan eşitleme, buluttan silinen ürünlerin diğer cihazlardan otomatik temizlenmesi, çakışmasız barkod değişikliği senkronu ve API üzerinden silme/truncate koruması.
-- **Arayüz & Güncelleme**
+- **Arayüz, Roller & Güncelleme**
+  - **Admin / Kasiyer Rol Sistemi (Admin PIN):** Kasiyer modunda alış fiyatları, kâr marjları, net kâr, mal kabul, ürün ekleme/düzenleme ve yönetim araçları gizlenir; satış, gün sonu özeti ve kısmi/tam iade açıktır. Admin PIN'i `SHA-256` ile şifrelenerek tüm cihazlara senkronize edilir.
   - Material 3, açık / karanlık / sistem teması, telefon ve tablet uyumlu düzen.
   - **Uygulama İçi Güncelleme Bildirimi:** GitHub Releases üzerinden yeni sürüm kontrolü ve tek tıkla APK indirme.
 
@@ -80,5 +81,5 @@ lib/
     └── data_transfer/   # Excel/CSV sütun eşleştirme, JSON yedekleme, Supabase senkronizasyonu
 supabase/
 └── schema.sql   # PostgreSQL tabloları, stok/iptal trigger'ları ve silme koruması
-test/            # Birim ve widget testleri (92 test)
+test/            # Birim ve widget testleri (94 test)
 ```

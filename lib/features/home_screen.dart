@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../core/role_controller.dart';
 import '../core/trusted_clock.dart';
 import '../core/update_checker.dart';
 import '../data/app_database.dart';
@@ -68,6 +69,11 @@ class _HomeScreenState extends State<HomeScreen> {
     final sync = context.read<SupabaseSyncService>();
     final clockUpdated = await TrustedClock.syncFromNetwork(appDb: appDb);
     final res = await sync.tryAutoSync();
+    if (mounted) {
+      try {
+        await context.read<RoleController>().reloadPinFromDb();
+      } catch (_) {}
+    }
     if (mounted && (clockUpdated || res != null)) {
       setState(() {
         if (clockUpdated) _clockSyncTick++;
@@ -99,36 +105,41 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isAdmin = isAdminRole(context);
+    final destinations = isAdmin ? _destinations : _destinations.sublist(0, 2);
     final pages = [
       ProductSearchScreen(refreshTick: _searchRefreshTick),
       SalesScreen(isActive: _index == 1),
-      ReceiptStartScreen(clockSyncTick: _clockSyncTick),
-      ReceiptHistoryScreen(refreshTick: _historyRefreshTick),
-      PriceHistoryScreen(refreshTick: _priceHistoryRefreshTick),
+      if (isAdmin) ...[
+        ReceiptStartScreen(clockSyncTick: _clockSyncTick),
+        ReceiptHistoryScreen(refreshTick: _historyRefreshTick),
+        PriceHistoryScreen(refreshTick: _priceHistoryRefreshTick),
+      ],
     ];
+    final activeIndex = _index >= pages.length ? 0 : _index;
     final wide = MediaQuery.sizeOf(context).width >= 700;
     return Scaffold(
       body: Row(
         children: [
           if (wide)
             NavigationRail(
-              selectedIndex: _index,
+              selectedIndex: activeIndex,
               onDestinationSelected: _selectTab,
               labelType: NavigationRailLabelType.all,
               destinations: [
-                for (final d in _destinations)
+                for (final d in destinations)
                   NavigationRailDestination(icon: d.icon, label: Text(d.label)),
               ],
             ),
-          Expanded(child: IndexedStack(index: _index, children: pages)),
+          Expanded(child: IndexedStack(index: activeIndex, children: pages)),
         ],
       ),
       bottomNavigationBar: wide
           ? null
           : NavigationBar(
-              selectedIndex: _index,
+              selectedIndex: activeIndex,
               onDestinationSelected: _selectTab,
-              destinations: _destinations,
+              destinations: destinations,
             ),
     );
   }

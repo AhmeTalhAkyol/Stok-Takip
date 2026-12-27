@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/barcode_scanner_view.dart';
 import '../../core/money.dart';
+import '../../core/role_controller.dart';
 import '../../core/scale_barcode.dart';
 import '../../core/theme_controller.dart';
 import '../../core/update_checker.dart';
@@ -205,10 +206,19 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isAdmin = isAdminRole(context);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Ürün Arama'),
+        title: Text(isAdmin ? 'Ürün Arama (Admin)' : 'Ürün Arama'),
         actions: [
+          IconButton(
+            tooltip: isAdmin ? 'Admin Modu (Kilitle / PIN)' : 'Kasiyer Modu (Admin Girişi)',
+            icon: Icon(
+              isAdmin ? Icons.admin_panel_settings : Icons.lock_outline,
+              color: isAdmin ? Theme.of(context).colorScheme.primary : null,
+            ),
+            onPressed: () => showAdminAuthDialog(context),
+          ),
           PopupMenuButton<ThemeMode>(
             tooltip: 'Tema',
             icon: Icon(
@@ -233,6 +243,10 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
                 await _checkUpdateManually();
                 return;
               }
+              if (action == 'role') {
+                await showAdminAuthDialog(context);
+                return;
+              }
               Widget? page;
               switch (action) {
                 case 'adjustments':
@@ -251,54 +265,56 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
                 if (mounted) await _load();
               }
             },
-            itemBuilder: (_) => const [
-              PopupMenuItem(
-                value: 'adjustments',
-                child: ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.fact_check_outlined),
-                  title: Text('Stok Düzeltme Geçmişi'),
+            itemBuilder: (_) => [
+              if (isAdmin) ...const [
+                PopupMenuItem(
+                  value: 'adjustments',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.fact_check_outlined),
+                    title: Text('Stok Düzeltme Geçmişi'),
+                  ),
                 ),
-              ),
-              PopupMenuItem(
-                value: 'expiry',
-                child: ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.event_available_outlined),
-                  title: Text('SKT Takibi & Uyarılar'),
+                PopupMenuItem(
+                  value: 'expiry',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.event_available_outlined),
+                    title: Text('SKT Takibi & Uyarılar'),
+                  ),
                 ),
-              ),
-              PopupMenuItem(
-                value: 'bulk_price',
-                child: ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.price_change_outlined),
-                  title: Text('Toplu Fiyat Güncelle'),
+                PopupMenuItem(
+                  value: 'bulk_price',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.price_change_outlined),
+                    title: Text('Toplu Fiyat Güncelle'),
+                  ),
                 ),
-              ),
-              PopupMenuItem(
-                value: 'suppliers',
-                child: ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.storefront_outlined),
-                  title: Text('Tedarikçi Özeti'),
+                PopupMenuItem(
+                  value: 'suppliers',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.storefront_outlined),
+                    title: Text('Tedarikçi Özeti'),
+                  ),
                 ),
-              ),
-              PopupMenuDivider(),
-              PopupMenuItem(
-                value: 'transfer',
-                child: ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.import_export),
-                  title: Text('Veri Aktarımı & Yedekle'),
+                PopupMenuDivider(),
+                PopupMenuItem(
+                  value: 'transfer',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.import_export),
+                    title: Text('Veri Aktarımı & Yedekle'),
+                  ),
                 ),
-              ),
-              PopupMenuItem(
+              ],
+              const PopupMenuItem(
                 value: 'update',
                 child: ListTile(
                   dense: true,
@@ -307,9 +323,18 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
                   title: Text('Güncelleme Kontrol Et'),
                 ),
               ),
+              PopupMenuItem(
+                value: 'role',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(isAdmin ? Icons.lock_outline : Icons.admin_panel_settings_outlined),
+                  title: Text(isAdmin ? 'Admin Modunu Kilitle / PIN' : 'Admin Girişi'),
+                ),
+              ),
             ],
           ),
-          if (kDebugMode)
+          if (kDebugMode && isAdmin)
             IconButton(
               tooltip: 'Örnek ürün ekle (debug)',
               icon: const Icon(Icons.playlist_add),
@@ -317,11 +342,13 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
             ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _createProduct,
-        icon: const Icon(Icons.add),
-        label: const Text('Yeni Ürün'),
-      ),
+      floatingActionButton: isAdmin
+          ? FloatingActionButton.extended(
+              onPressed: _createProduct,
+              icon: const Icon(Icons.add),
+              label: const Text('Yeni Ürün'),
+            )
+          : null,
       body: Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
@@ -398,15 +425,17 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
                                 _load();
                               },
                             ),
-                            const SizedBox(width: 6),
-                            FilterChip(
-                              label: const Text('Pasifler'),
-                              selected: _includeInactive,
-                              onSelected: (v) {
-                                setState(() => _includeInactive = v);
-                                _load();
-                              },
-                            ),
+                            if (isAdmin) ...[
+                              const SizedBox(width: 6),
+                              FilterChip(
+                                label: const Text('Pasifler'),
+                                selected: _includeInactive,
+                                onSelected: (v) {
+                                  setState(() => _includeInactive = v);
+                                  _load();
+                                },
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -435,9 +464,12 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
   }
 
   Widget _buildResults() {
+    final isAdmin = isAdminRole(context);
     if (!_loading && _results.isEmpty) {
       final emptyMsg = _query.isEmpty
-          ? 'Henüz kayıtlı ürün yok. "Yeni Ürün" ile ekleyebilirsiniz.'
+          ? (isAdmin
+              ? 'Henüz kayıtlı ürün yok. "Yeni Ürün" ile ekleyebilirsiniz.'
+              : 'Henüz kayıtlı ürün yok.')
           : '"$_query" için ürün bulunamadı.';
       return RefreshIndicator(
         onRefresh: _refreshWithSync,
@@ -461,11 +493,14 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
         separatorBuilder: (_, _) => const SizedBox(height: 8),
         itemBuilder: (_, i) => _ProductCard(
           result: _results[i],
-          onTap: () => _editProduct(_results[i].product),
-          onAdjustStock: () async {
-            final changed = await showStockAdjustDialog(context, _results[i].product);
-            if (changed == true && mounted) await _load();
-          },
+          isAdmin: isAdmin,
+          onTap: isAdmin ? () => _editProduct(_results[i].product) : null,
+          onAdjustStock: isAdmin
+              ? () async {
+                  final changed = await showStockAdjustDialog(context, _results[i].product);
+                  if (changed == true && mounted) await _load();
+                }
+              : null,
         ),
       ),
     );
@@ -475,12 +510,14 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
 class _ProductCard extends StatelessWidget {
   const _ProductCard({
     required this.result,
-    required this.onTap,
-    required this.onAdjustStock,
+    required this.isAdmin,
+    this.onTap,
+    this.onAdjustStock,
   });
   final ProductSearchResult result;
-  final VoidCallback onTap;
-  final VoidCallback onAdjustStock;
+  final bool isAdmin;
+  final VoidCallback? onTap;
+  final VoidCallback? onAdjustStock;
 
   @override
   Widget build(BuildContext context) {
@@ -522,14 +559,16 @@ class _ProductCard extends StatelessWidget {
                       visualDensity: VisualDensity.compact,
                       backgroundColor: theme.colorScheme.surfaceContainerHighest,
                     ),
-                  const SizedBox(width: 4),
-                  IconButton(
-                    tooltip: 'Stok düzelt / sayım',
-                    icon: const Icon(Icons.tune, size: 18),
-                    visualDensity: VisualDensity.compact,
-                    onPressed: onAdjustStock,
-                  ),
-                  const Icon(Icons.edit_outlined, size: 18),
+                  if (isAdmin) ...[
+                    const SizedBox(width: 4),
+                    IconButton(
+                      tooltip: 'Stok düzelt / sayım',
+                      icon: const Icon(Icons.tune, size: 18),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: onAdjustStock,
+                    ),
+                    const Icon(Icons.edit_outlined, size: 18),
+                  ],
                 ],
               ),
               const SizedBox(height: 10),
@@ -540,11 +579,12 @@ class _ProductCard extends StatelessWidget {
                     value: '${Money.format(p.sellingPriceWithVatKurus, withSymbol: true)}'
                         '${p.isWeighted ? '/kg' : ''}',
                   ),
-                  _Info(
-                    label: 'Satış (KDV hariç)',
-                    value: '${Money.format(p.sellingPriceKurus, withSymbol: true)}'
-                        '${p.isWeighted ? '/kg' : ''}',
-                  ),
+                  if (isAdmin)
+                    _Info(
+                      label: 'Satış (KDV hariç)',
+                      value: '${Money.format(p.sellingPriceKurus, withSymbol: true)}'
+                          '${p.isWeighted ? '/kg' : ''}',
+                    ),
                   _Info(
                     label: 'Mevcut stok',
                     value: ScaleBarcode.formatQuantity(p.currentStock, isWeighted: p.isWeighted),
@@ -556,33 +596,34 @@ class _ProductCard extends StatelessWidget {
                   ),
                 ],
               ),
-              const Divider(height: 20),
-              if (last == null)
-                Text(
-                  p.purchasePriceKurus > 0
-                      ? 'Alış (KDV hariç): ${Money.format(p.purchasePriceKurus, withSymbol: true)}'
-                          '${p.isWeighted ? '/kg' : ''}  •  KDV dahil: '
-                          '${Money.format(p.purchasePriceWithVatKurus, withSymbol: true)}'
-                          '${p.isWeighted ? '/kg' : ''}'
-                      : 'Henüz alış kaydı yok',
-                  style: theme.textTheme.bodyMedium,
-                )
-              else
-                Row(
-                  children: [
-                    _Info(label: 'Son alış tarihi', value: DateFormat('dd.MM.yyyy').format(last.date)),
-                    _Info(
-                      label: p.isWeighted ? 'Son alış (kg)' : 'Son alış adedi',
-                      value: ScaleBarcode.formatQuantity(last.quantity, isWeighted: p.isWeighted),
-                    ),
-                    _Info(
-                      label: p.isWeighted ? 'Kg alış' : 'Birim alış',
-                      value: '${Money.format(last.unitPriceKurus, withSymbol: true)}'
-                          '${p.isWeighted ? '/kg' : ''}',
-                    ),
-                  ],
-                ),
-              if (profitPct != null) ...[
+              if (isAdmin) ...[
+                const Divider(height: 20),
+                if (last == null)
+                  Text(
+                    p.purchasePriceKurus > 0
+                        ? 'Alış (KDV hariç): ${Money.format(p.purchasePriceKurus, withSymbol: true)}'
+                            '${p.isWeighted ? '/kg' : ''}  •  KDV dahil: '
+                            '${Money.format(p.purchasePriceWithVatKurus, withSymbol: true)}'
+                            '${p.isWeighted ? '/kg' : ''}'
+                        : 'Henüz alış kaydı yok',
+                    style: theme.textTheme.bodyMedium,
+                  )
+                else
+                  Row(
+                    children: [
+                      _Info(label: 'Son alış tarihi', value: DateFormat('dd.MM.yyyy').format(last.date)),
+                      _Info(
+                        label: p.isWeighted ? 'Son alış (kg)' : 'Son alış adedi',
+                        value: ScaleBarcode.formatQuantity(last.quantity, isWeighted: p.isWeighted),
+                      ),
+                      _Info(
+                        label: p.isWeighted ? 'Kg alış' : 'Birim alış',
+                        value: '${Money.format(last.unitPriceKurus, withSymbol: true)}'
+                            '${p.isWeighted ? '/kg' : ''}',
+                      ),
+                    ],
+                  ),
+                if (profitPct != null) ...[
                 const SizedBox(height: 8),
                 Row(
                   children: [
@@ -602,6 +643,7 @@ class _ProductCard extends StatelessWidget {
                     ),
                   ],
                 ),
+                ],
               ],
             ],
           ),
