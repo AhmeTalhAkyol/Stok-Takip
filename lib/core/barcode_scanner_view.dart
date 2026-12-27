@@ -5,14 +5,15 @@ import 'scan_beep.dart';
 
 /// Market/depo barkodları için güvenli format ve doğrulama yardımcıları.
 ///
-/// Türkiye'de perakende barkodları EAN-13 / EAN-8'dir. `upcA`, `upcE`, `itf2of5` ve
-/// `code39` kapalıdır; çünkü yıpranmış bir 13 haneli EAN-13 barkodunun baştaki hanesini
-/// atlayıp 12 haneli yanlış bir UPC-A numarası olarak okuyabilmektedir.
+/// Türkiye'de perakende barkodları EAN-13 / EAN-8, ABD/ithal takviye ve gıda ürünleri ise
+/// 12 haneli UPC-A kullanır. `upcE`, `itf2of5` ve `code39` kapalıdır; `ean13` her zaman
+/// `upcA`'ya göre önceliklidir ve tüm okumalar GS1 kontrol hanesi + 2 kare doğrulamasından geçer.
 class BarcodeValidator {
   BarcodeValidator._();
 
   static const List<BarcodeFormat> retailFormats = [
     BarcodeFormat.ean13,
+    BarcodeFormat.upcA,
     BarcodeFormat.ean8,
     BarcodeFormat.code128,
     BarcodeFormat.qrCode,
@@ -36,15 +37,18 @@ class BarcodeValidator {
   static int _priority(BarcodeFormat format) => switch (format) {
         BarcodeFormat.ean13 => 0,
         BarcodeFormat.code128 => 1,
-        BarcodeFormat.qrCode => 2,
-        BarcodeFormat.ean8 => 3,
-        _ => 4,
+        BarcodeFormat.upcA => 2,
+        BarcodeFormat.qrCode => 3,
+        BarcodeFormat.ean8 => 4,
+        _ => 5,
       };
 
   static bool isValidForFormat(String raw, BarcodeFormat format) {
     switch (format) {
       case BarcodeFormat.ean13:
         return raw.length == 13 && _isDigits(raw) && _checkGs1(raw);
+      case BarcodeFormat.upcA:
+        return raw.length == 12 && _isDigits(raw) && _checkGs1(raw);
       case BarcodeFormat.ean8:
         return raw.length == 8 && _isDigits(raw) && _checkGs1(raw);
       case BarcodeFormat.code128:

@@ -3,13 +3,14 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:stok_takip/core/barcode_scanner_view.dart';
 
 void main() {
-  test('gerçek defter EAN-13 kabul edilir; 12 haneli UPC-A yanlış okuması reddedilir', () {
+  test('EAN-13 ve 12 haneli UPC-A (ithal ürün) kabul edilir; hatalı kontrol hanesi reddedilir', () {
     expect(BarcodeValidator.isValidForFormat('8697236135556', BarcodeFormat.ean13), true);
     expect(BarcodeValidator.isValidForFormat('2701402010120', BarcodeFormat.ean13), true);
     expect(BarcodeValidator.isValidForFormat('2701402010129', BarcodeFormat.ean13), false);
-    // Yıpranmış barkodda baştaki 8'i düşüren UPC-A artık kapalı
-    expect(BarcodeValidator.isValidForFormat('697746135556', BarcodeFormat.upcA), false);
-    expect(BarcodeValidator.retailFormats.contains(BarcodeFormat.upcA), false);
+    // İthal/ABD takviye ürünlerinde kullanılan 12 haneli UPC-A (ör. 795292060183)
+    expect(BarcodeValidator.isValidForFormat('795292060183', BarcodeFormat.upcA), true);
+    expect(BarcodeValidator.isValidForFormat('795292060189', BarcodeFormat.upcA), false);
+    expect(BarcodeValidator.retailFormats.contains(BarcodeFormat.upcA), true);
     expect(BarcodeValidator.retailFormats.contains(BarcodeFormat.itf2of5), false);
     expect(BarcodeValidator.retailFormats.contains(BarcodeFormat.code39), false);
   });

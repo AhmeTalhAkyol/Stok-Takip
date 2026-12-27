@@ -145,10 +145,6 @@ Future<void> showAdminAuthDialog(BuildContext context) async {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx, 'change_pin'),
-            child: const Text('PIN Değiştir'),
-          ),
-          TextButton(
             onPressed: () => Navigator.pop(ctx),
             child: const Text('Kapat'),
           ),
@@ -168,14 +164,12 @@ Future<void> showAdminAuthDialog(BuildContext context) async {
           const SnackBar(content: Text('Kasiyer moduna geçildi. Hassas veriler gizlendi.')),
         );
       }
-    } else if (action == 'change_pin') {
-      await _showSetPinDialog(context, isChange: true);
     }
     return;
   }
 
   if (!roleCtrl.hasPin) {
-    await _showSetPinDialog(context, isChange: false);
+    await _showSetPinDialog(context);
     return;
   }
 
@@ -244,7 +238,7 @@ Future<void> showAdminAuthDialog(BuildContext context) async {
   }
 }
 
-Future<void> _showSetPinDialog(BuildContext context, {required bool isChange}) async {
+Future<void> _showSetPinDialog(BuildContext context) async {
   final roleCtrl = context.read<RoleController>();
   SupabaseSyncService? sync;
   try {
@@ -260,15 +254,13 @@ Future<void> _showSetPinDialog(BuildContext context, {required bool isChange}) a
     context: context,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setDialogState) => AlertDialog(
-        title: Text(isChange ? 'Admin PIN Değiştir' : 'Admin PIN Oluştur'),
+        title: const Text('Admin PIN Oluştur'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              isChange
-                  ? 'Yeni 4–8 haneli Admin PIN kodunu girin. Tüm cihazlara senkronize edilir.'
-                  : 'İlk kez Admin modu açılıyor. 4–8 haneli bir Admin PIN kodu belirleyin.',
+              'İlk kez Admin modu açılıyor. 4–8 haneli bir Admin PIN kodu belirleyin.',
               style: Theme.of(ctx).textTheme.bodySmall,
             ),
             const SizedBox(height: 12),
@@ -331,10 +323,8 @@ Future<void> _showSetPinDialog(BuildContext context, {required bool isChange}) a
   if (saved == true) {
     sync?.tryAutoSync();
     messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          isChange ? 'Admin PIN güncellendi.' : 'Admin PIN oluşturuldu ve Admin modu açıldı.',
-        ),
+      const SnackBar(
+        content: Text('Admin PIN oluşturuldu ve Admin modu açıldı.'),
       ),
     );
   }

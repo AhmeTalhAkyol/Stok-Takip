@@ -217,7 +217,7 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
         title: Text(isAdmin ? 'Ürün Arama (Admin)' : 'Ürün Arama'),
         actions: [
           IconButton(
-            tooltip: isAdmin ? 'Admin Modu (Kilitle / PIN)' : 'Kasiyer Modu (Admin Girişi)',
+            tooltip: isAdmin ? 'Admin Modu (Kasiyer Moduna Kilitle)' : 'Kasiyer Modu (Admin Girişi)',
             icon: Icon(
               isAdmin ? Icons.admin_panel_settings : Icons.lock_outline,
               color: isAdmin ? Theme.of(context).colorScheme.primary : null,
@@ -345,7 +345,7 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                   leading: Icon(isAdmin ? Icons.lock_outline : Icons.admin_panel_settings_outlined),
-                  title: Text(isAdmin ? 'Admin Modunu Kilitle / PIN' : 'Admin Girişi'),
+                  title: Text(isAdmin ? 'Kasiyer Moduna Kilitle' : 'Admin Girişi'),
                 ),
               ),
             ],
