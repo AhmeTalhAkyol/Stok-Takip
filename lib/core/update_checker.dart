@@ -1,8 +1,13 @@
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:open_filex/open_filex.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -203,6 +208,88 @@ class UpdateChecker {
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
   }
+
+  /// Daha önce uygulama içi güncelleme için geçici klasöre indirilen
+  /// `.apk` ve yarım `.part` dosyalarını temizler (boşuna yer kaplamaz).
+  static Future<void> cleanupDownloadedApks() async {
+    if (kIsWeb) return;
+    try {
+      final dir = await getTemporaryDirectory();
+      if (!dir.existsSync()) return;
+      for (final entity in dir.listSync()) {
+        if (entity is File) {
+          final name = p.basename(entity.path);
+          if (name.startsWith('stok_takip_update_') &&
+              (name.endsWith('.apk') || name.endsWith('.apk.part'))) {
+            try {
+              await entity.delete();
+            } catch (_) {}
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  /// APK dosyasını parça parça (stream) geçici klasöre indirir.
+  /// İptal edilirse yarım dosyayı silip `null` döner.
+  static Future<File?> downloadApk({
+    required String url,
+    required String tagName,
+    required void Function(int receivedBytes, int totalBytes) onProgress,
+    bool Function()? isCancelled,
+  }) async {
+    final safeTag = tagName.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+    final dir = await getTemporaryDirectory();
+    final finalPath = p.join(dir.path, 'stok_takip_update_$safeTag.apk');
+    final partPath = '$finalPath.part';
+    final partFile = File(partPath);
+    if (partFile.existsSync()) await partFile.delete();
+
+    final client = http.Client();
+    IOSink? sink;
+    try {
+      final req = http.Request('GET', Uri.parse(url));
+      req.headers['User-Agent'] = 'Stok-Takip-App';
+      final resp = await client.send(req).timeout(const Duration(seconds: 20));
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        throw StateError('İndirme başarısız (HTTP ${resp.statusCode})');
+      }
+      final total = resp.contentLength ?? -1;
+      var received = 0;
+      final fileSink = partFile.openWrite();
+      sink = fileSink;
+
+      await for (final chunk in resp.stream.timeout(const Duration(seconds: 30))) {
+        if (isCancelled?.call() == true) {
+          await fileSink.close();
+          sink = null;
+          if (partFile.existsSync()) await partFile.delete();
+          return null;
+        }
+        fileSink.add(chunk);
+        received += chunk.length;
+        onProgress(received, total);
+      }
+
+      await fileSink.flush();
+      await fileSink.close();
+      sink = null;
+
+      final finalFile = File(finalPath);
+      if (finalFile.existsSync()) await finalFile.delete();
+      return await partFile.rename(finalPath);
+    } catch (_) {
+      await sink?.close();
+      if (partFile.existsSync()) {
+        try {
+          await partFile.delete();
+        } catch (_) {}
+      }
+      rethrow;
+    } finally {
+      client.close();
+    }
+  }
 }
 
 /// Yeni sürüm bulunduğunda kullanıcıya gösterilen indirme penceresi.
@@ -261,7 +348,7 @@ Future<void> showUpdateDialog(
           FilledButton.icon(
             onPressed: () => Navigator.pop(ctx, 'download'),
             icon: const Icon(Icons.download),
-            label: const Text('APK İndir'),
+            label: const Text('İndir ve Kur'),
           ),
         ],
       );
@@ -270,15 +357,130 @@ Future<void> showUpdateDialog(
 
   if (action == 'skip') {
     await UpdateChecker.setDismissedTag(appDb, info.tagName);
-  } else if (action == 'download') {
-    final uri = Uri.tryParse(info.downloadUrl);
-    if (uri != null) {
-      final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
-      if (!launched) {
-        messenger.showSnackBar(
-          const SnackBar(content: Text('İndirme bağlantısı açılamadı.')),
-        );
+  } else if (action == 'download' && context.mounted) {
+    final isAndroidApk = !kIsWeb &&
+        Platform.isAndroid &&
+        info.downloadUrl.toLowerCase().endsWith('.apk');
+    if (isAndroidApk) {
+      await _showInAppDownloadDialog(context, info);
+    } else {
+      final uri = Uri.tryParse(info.downloadUrl);
+      if (uri != null) {
+        final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+        if (!launched) {
+          messenger.showSnackBar(
+            const SnackBar(content: Text('İndirme bağlantısı açılamadı.')),
+          );
+        }
       }
     }
   }
+}
+
+Future<void> _showInAppDownloadDialog(BuildContext context, UpdateInfo info) async {
+  var cancelled = false;
+  var started = false;
+  var received = 0;
+  var total = -1;
+  String? errorMsg;
+
+  String fmtMb(int bytes) => (bytes / (1024 * 1024)).toStringAsFixed(1);
+
+  await showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setDialogState) {
+        if (!started) {
+          started = true;
+          Future<void>(() async {
+            try {
+              final file = await UpdateChecker.downloadApk(
+                url: info.downloadUrl,
+                tagName: info.tagName,
+                isCancelled: () => cancelled,
+                onProgress: (r, t) {
+                  if (!ctx.mounted || cancelled) return;
+                  setDialogState(() {
+                    received = r;
+                    total = t;
+                  });
+                },
+              );
+              if (!ctx.mounted) return;
+              if (file == null) return;
+              Navigator.pop(ctx);
+              final openRes = await OpenFilex.open(
+                file.path,
+                type: 'application/vnd.android.package-archive',
+              );
+              if (openRes.type != ResultType.done && context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Kurulum başlatılamadı: ${openRes.message}')),
+                );
+              }
+            } catch (e) {
+              if (!ctx.mounted) return;
+              setDialogState(() => errorMsg = '$e');
+            }
+          });
+        }
+
+        final progress = total > 0 ? (received / total).clamp(0.0, 1.0) : null;
+        final pctText = progress != null ? '%${(progress * 100).round()}' : '';
+
+        return AlertDialog(
+          title: Text(errorMsg == null ? 'Güncelleme İndiriliyor' : 'İndirme Hatası'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (errorMsg == null) ...[
+                Text('${info.tagName} indiriliyor... $pctText'),
+                const SizedBox(height: 12),
+                LinearProgressIndicator(value: progress),
+                const SizedBox(height: 8),
+                Text(
+                  total > 0
+                      ? '${fmtMb(received)} MB / ${fmtMb(total)} MB'
+                      : '${fmtMb(received)} MB indirildi',
+                  style: Theme.of(ctx).textTheme.bodySmall,
+                ),
+              ] else ...[
+                Text(
+                  'Uygulama içi indirme tamamlanamadı:\n$errorMsg',
+                  style: Theme.of(ctx).textTheme.bodySmall,
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            if (errorMsg != null) ...[
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Kapat'),
+              ),
+              FilledButton(
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  final uri = Uri.tryParse(info.releaseUrl);
+                  if (uri != null) {
+                    await launchUrl(uri, mode: LaunchMode.externalApplication);
+                  }
+                },
+                child: const Text('Tarayıcıda Aç'),
+              ),
+            ] else
+              TextButton(
+                onPressed: () {
+                  cancelled = true;
+                  Navigator.pop(ctx);
+                },
+                child: const Text('İptal'),
+              ),
+          ],
+        );
+      },
+    ),
+  );
 }

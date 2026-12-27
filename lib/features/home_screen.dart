@@ -41,6 +41,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _checkAppUpdate() async {
+    await UpdateChecker.cleanupDownloadedApks();
     if (!mounted) return;
     final appDb = context.read<AppDatabase>();
     final res = await UpdateChecker.checkForUpdate();
