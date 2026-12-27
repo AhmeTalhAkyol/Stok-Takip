@@ -8,13 +8,13 @@ Perakende işletmeler, aktarlar ve marketler için geliştirilmiş **çevrim dı
   - Kamera (`mobile_scanner`, çevrim dışı ML Kit) ve Bluetooth HID barkod okuyucu desteği.
   - 2 kare doğrulama + 3,5 saniye sabit barkod çift okuma koruması + POS tarzı "dıt" bip sesi ve titreşim.
   - `27` / `28` / `29` önekli EAN-13 terazi etiketlerinden 7 haneli ürün anahtarını ve gramajı (`1,012 kg`) otomatik çözme.
-  - **Barkodsuz ürün desteği:** Yeni ürün eklerken tek tıkla çakışmayan sıralı mağaza içi kod (`200001`, `200002`, ...) üretme.
+  - **Barkodsuz ürün & barkod düzenleme:** Yeni ürün eklerken tek tıkla çakışmayan sıralı mağaza içi kod (`200001`, `200002`, ...) üretme ve mevcut ürün barkodlarını (stok ve geçmiş kayıtları koruyarak) düzenleme.
 - **KDV & Fiyatlandırma Yönetimi**
   - `%0`, `%1`, `%10`, `%20` KDV oranları desteği.
-  - Ürün kartında KDV hariç veya **KDV dahil satış fiyatı** girişi + otomatik KDV dönüşümü ve kâr marjı gösterimi.
+  - Ürün ekleme ve düzenlemede doğrudan **KDV dahil satış fiyatı** girişi + otomatik KDV ayrıştırma ve kâr marjı gösterimi.
   - **Toplu Fiyat Güncelleme** (marka/arama filtresiyle yüzde zam/indirim ve 1/5/10 ₺ yuvarlama) ve **Ürün Fiyat Geçmişi** grafiği.
 - **Satış & Kasa Yönetimi**
-  - Seri barkod okutma, isimle ürün arama, **sepet bekletme (askıya alma)**, nakit / kredi kartı seçimi, akıllı fiyat düzleme (`61 -> 60 ₺`, `1.535 -> 1.500 ₺`) ve hızlı indirim butonları (`-1 ₺`, `-5 ₺`, `-10 ₺`).
+  - Seri barkod okutma, isimle ürün arama, barkodsuz kiloluk ürünlerde **gram veya fiyat (₺) üzerinden** satış girişi, **sepetteki satırları düzenleme** (miktar/ağırlık, birim fiyat, KDV, silme), **sepet bekletme (askıya alma)**, nakit / kredi kartı seçimi, akıllı fiyat düzleme (`61 -> 60 ₺`, `1.535 -> 1.500 ₺`) ve hızlı indirim butonları (`-1 ₺`, `-5 ₺`, `-10 ₺`).
   - **Kısmi ve tam satış iptal/iade** (iade edilen stoklar otomatik geri eklenir, raporlar güncellenir).
   - İnternet saati (`TrustedClock`) ile cihaz saatinden bağımsız doğru zaman kaydı.
   - Özelleştirilebilir gün sonu kesim saati (varsayılan `22:00`) veya manuel **"Şimdi Gün Sonu Kapat"**, günlük / 7 günlük / aylık satış, ürün bazında kg/adet ve tahmini net kâr raporları.
@@ -79,5 +79,5 @@ lib/
     └── data_transfer/   # Excel/CSV sütun eşleştirme, JSON yedekleme, Supabase senkronizasyonu
 supabase/
 └── schema.sql   # PostgreSQL tabloları, stok/iptal trigger'ları ve silme koruması
-test/            # Birim ve widget testleri (79 test)
+test/            # Birim ve widget testleri (85 test)
 ```
