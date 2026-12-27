@@ -5,7 +5,7 @@ class AppDatabase {
   AppDatabase._(this.db);
   final Database db;
 
-  static const _version = 13;
+  static const _version = 14;
 
   /// [path] verilmezse uygulamanın veritabanı klasörü kullanılır.
   /// Testlerde [inMemoryDatabasePath] verilebilir.
@@ -84,6 +84,9 @@ class AppDatabase {
              WHERE sale_id IN (SELECT id FROM sales WHERE is_cancelled = 1)
           ''');
         }
+        if (oldV < 14) {
+          await _createExpensesTable(db);
+        }
       },
     );
     return AppDatabase._(db);
@@ -135,6 +138,24 @@ class AppDatabase {
     await _createAppState(db);
     await _createSalesTables(db);
     await _createStockAdjustmentsTable(db);
+    await _createExpensesTable(db);
+  }
+
+  static Future<void> _createExpensesTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS expenses (
+        id TEXT PRIMARY KEY,
+        expense_date TEXT NOT NULL,
+        category TEXT NOT NULL,
+        amount_kurus INTEGER NOT NULL,
+        payment_method TEXT NOT NULL DEFAULT 'cash',
+        note TEXT,
+        is_deleted INTEGER NOT NULL DEFAULT 0,
+        is_dirty INTEGER NOT NULL DEFAULT 0
+      )''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(expense_date)',
+    );
   }
 
   static Future<void> _createStockAdjustmentsTable(Database db) async {

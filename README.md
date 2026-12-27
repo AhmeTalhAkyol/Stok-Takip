@@ -17,7 +17,7 @@ Perakende işletmeler, aktarlar ve marketler için geliştirilmiş **çevrim dı
   - Seri barkod okutma, isimle ürün arama, barkodsuz kiloluk ürünlerde **gram veya fiyat (₺) üzerinden** satış girişi, **sepetteki satırları düzenleme** (miktar/ağırlık, birim fiyat, KDV, silme), **sepet bekletme (askıya alma)**, nakit / kredi kartı seçimi, akıllı fiyat düzleme (`61 -> 60 ₺`, `1.535 -> 1.500 ₺`) ve hızlı indirim butonları (`-1 ₺`, `-5 ₺`, `-10 ₺`).
   - **Kısmi ve tam satış iptal/iade** (iade edilen stoklar otomatik geri eklenir, raporlar güncellenir).
   - İnternet saati (`TrustedClock`) ile cihaz saatinden bağımsız doğru zaman kaydı.
-  - Özelleştirilebilir gün sonu kesim saati (varsayılan `22:00`) veya manuel **"Şimdi Gün Sonu Kapat"**, günlük / 7 günlük / aylık satış, ürün bazında kg/adet, tahmini net kâr raporları ve **tek tıkla WhatsApp / metin paylaşımı**.
+  - Özelleştirilebilir gün sonu kesim saati (varsayılan `22:00`) veya manuel **"Şimdi Gün Sonu Kapat"**, günlük / 7 günlük / aylık satış, ürün bazında kg/adet, **Giderler & Masraflar** (kira, maaş, elektrik, yemek, günlük ihtiyaç vb.), giderler sonrası **ay sonu net kâr** raporları ve **tek tıkla WhatsApp / metin paylaşımı**.
 - **Mal Kabul, SKT & Fiş/Fatura Yönetimi**
   - Adetli ve kiloluk (terazi) ürünlerde mal kabul, otomatik taslak kaydetme (uygulama kapansa bile kaybolmaz), fiş dip toplamı doğrulama ve tek SQLite transaction ile atomik stok artışı.
   - **Fiş/fatura fotoğrafı** ekleme (Supabase Storage senkronizasyonlu), onaylanan fiş/fatura başlık ve satır düzeltme, aylık filtreleme ve **Tedarikçi Özeti**.
@@ -76,10 +76,11 @@ lib/
 └── features/
     ├── product_search/  # Ürün arama, düzenleme, toplu fiyat güncelleme, SKT uyarıları, stok düzeltme geçmişi
     ├── sales/           # Satış sepeti, bekletme, ödeme onayı, kısmi/tam iade, gün sonu/haftalık/aylık rapor
+    ├── expenses/        # Gider/masraf girişi (kira, maaş, fatura, günlük ihtiyaç) ve aylık özet
     ├── receipt/         # Mal kabul başlangıç, tarama oturumu, satır girişi, fiş/fatura geçmişi, tedarikçi özeti
     ├── price_history/   # Ürün alış fiyatı geçmişi grafiği ve kronolojik liste
     └── data_transfer/   # Excel/CSV sütun eşleştirme, JSON yedekleme, Supabase senkronizasyonu
 supabase/
 └── schema.sql   # PostgreSQL tabloları, stok/iptal trigger'ları ve silme koruması
-test/            # Birim ve widget testleri (94 test)
+test/            # Birim ve widget testleri (96 test)
 ```

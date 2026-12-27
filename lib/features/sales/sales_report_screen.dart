@@ -9,9 +9,11 @@ import '../../core/money.dart';
 import '../../core/role_controller.dart';
 import '../../core/scale_barcode.dart';
 import '../../core/trusted_clock.dart';
+import '../../data/expense_repository.dart';
 import '../../data/sale_repository.dart';
 import '../../data/supabase_sync_service.dart';
 import '../../domain/models.dart';
+import '../expenses/expenses_screen.dart';
 import 'sales_report_formatter.dart';
 
 enum ReportPeriod { today, week, month }
@@ -47,6 +49,7 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
   ({int year, int month})? _selectedMonth;
   List<({int year, int month})> _months = const [];
   SalesReportSummary? _summary;
+  ExpenseSummary _expenseSummary = ExpenseSummary.empty;
   List<SaleHistoryItem> _sales = [];
   DateTime? _rangeFrom;
   DateTime? _rangeTo;
@@ -114,6 +117,12 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
     final (from, to) = _rangeFor(_period, cutoff, activeMonth);
     final summary = await saleRepo.getReport(from: from, to: to);
     final sales = await saleRepo.listSales(from: from, to: to);
+    var expenseSummary = ExpenseSummary.empty;
+    if (mounted) {
+      try {
+        expenseSummary = await context.read<ExpenseRepository>().getSummary(from: from, to: to);
+      } catch (_) {}
+    }
     if (!mounted) return;
     setState(() {
       _cutoff = cutoff;
@@ -122,6 +131,7 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
       _rangeFrom = from;
       _rangeTo = to;
       _summary = summary;
+      _expenseSummary = expenseSummary;
       _sales = sales;
       _loading = false;
     });
@@ -544,6 +554,7 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
       summary: s,
       sales: _sales,
       includeProfit: isAdmin,
+      totalExpensesKurus: isAdmin ? _expenseSummary.totalKurus : 0,
     );
     final messenger = ScaffoldMessenger.of(context);
 
@@ -633,6 +644,17 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
             icon: const Icon(Icons.share_outlined),
             onPressed: _loading || s == null ? null : _shareReport,
           ),
+          if (isAdmin)
+            IconButton(
+              tooltip: 'Giderler & Masraflar',
+              icon: const Icon(Icons.account_balance_wallet_outlined),
+              onPressed: () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const ExpensesScreen()),
+                );
+                if (mounted) await _load();
+              },
+            ),
           if (isAdmin)
             IconButton(
               tooltip: 'Gün Sonu Ayarları',
@@ -761,30 +783,56 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
                                       : null,
                                   bold: true,
                                 ),
-                                if (isAdmin && s.totalCostKurus > 0) ...[
+                                if (isAdmin && (s.totalCostKurus > 0 || _expenseSummary.totalKurus > 0)) ...[
                                   const Divider(height: 20),
-                                  _row(
-                                    'Toplam maliyet (alış)',
-                                    Money.format(s.totalCostKurus, withSymbol: true),
-                                  ),
-                                  Builder(
-                                    builder: (_) {
-                                      final profit = s.estimatedProfitKurus;
-                                      final pct = Money.profitPercent(
-                                        s.totalCostKurus,
-                                        s.costedRevenueKurus + s.totalAdjustmentKurus,
-                                      );
-                                      return _row(
-                                        'Tahmini Net Kâr',
-                                        '${profit > 0 ? '+' : ''}${Money.format(profit, withSymbol: true)}'
-                                        '${pct == null ? '' : ' (${Money.formatProfitPercent(pct)})'}',
-                                        color: profit >= 0
-                                            ? Colors.green
-                                            : theme.colorScheme.error,
-                                        bold: true,
-                                      );
-                                    },
-                                  ),
+                                  if (s.totalCostKurus > 0) ...[
+                                    _row(
+                                      'Toplam maliyet (alış)',
+                                      Money.format(s.totalCostKurus, withSymbol: true),
+                                    ),
+                                    Builder(
+                                      builder: (_) {
+                                        final profit = s.estimatedProfitKurus;
+                                        final pct = Money.profitPercent(
+                                          s.totalCostKurus,
+                                          s.costedRevenueKurus + s.totalAdjustmentKurus,
+                                        );
+                                        return _row(
+                                          _expenseSummary.totalKurus > 0
+                                              ? 'Brüt Satış Kârı'
+                                              : 'Tahmini Net Kâr',
+                                          '${profit > 0 ? '+' : ''}${Money.format(profit, withSymbol: true)}'
+                                          '${pct == null ? '' : ' (${Money.formatProfitPercent(pct)})'}',
+                                          color: profit >= 0
+                                              ? Colors.green
+                                              : theme.colorScheme.error,
+                                          bold: _expenseSummary.totalKurus == 0,
+                                        );
+                                      },
+                                    ),
+                                  ],
+                                  if (_expenseSummary.totalKurus > 0) ...[
+                                    _row(
+                                      'Dönem Giderleri (${_expenseSummary.count} kalem)',
+                                      '-${Money.format(_expenseSummary.totalKurus, withSymbol: true)}',
+                                      color: theme.colorScheme.error,
+                                    ),
+                                    if (s.totalCostKurus > 0)
+                                      Builder(
+                                        builder: (_) {
+                                          final netAfterExp =
+                                              s.estimatedProfitKurus - _expenseSummary.totalKurus;
+                                          return _row(
+                                            'Net Kâr (Giderler Sonrası)',
+                                            '${netAfterExp > 0 ? '+' : ''}${Money.format(netAfterExp, withSymbol: true)}',
+                                            color: netAfterExp >= 0
+                                                ? Colors.green
+                                                : theme.colorScheme.error,
+                                            bold: true,
+                                          );
+                                        },
+                                      ),
+                                  ],
                                   if (s.uncostedItemCount > 0)
                                     Padding(
                                       padding: const EdgeInsets.only(top: 4),

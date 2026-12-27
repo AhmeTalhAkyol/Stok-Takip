@@ -325,6 +325,7 @@ class SupabaseSyncService extends ChangeNotifier {
     final sales = await _appDb.db.query('sales');
     final saleItems = await _appDb.db.query('sale_items');
     final adjustments = await _appDb.db.query('stock_adjustments');
+    final expenses = await _appDb.db.query('expenses');
 
     if (products.isNotEmpty) {
       // ÖNEMLİ: `current_stock` gönderilmez; bulutta stok yalnızca trigger + stock_entries
@@ -626,6 +627,55 @@ class SupabaseSyncService extends ChangeNotifier {
       }
     }
 
+    if (expenses.isNotEmpty) {
+      final cleanExpenses = [for (final ex in expenses) if (((ex['is_dirty'] as int?) ?? 0) == 0) ex];
+      final dirtyExpenses = [for (final ex in expenses) if (((ex['is_dirty'] as int?) ?? 0) == 1) ex];
+      Map<String, Object?> mapExpense(Map<String, Object?> ex) => {
+            'id': ex['id'],
+            'expense_date': DateTime.parse(ex['expense_date'] as String).toUtc().toIso8601String(),
+            'category': ex['category'],
+            'amount_kurus': ex['amount_kurus'],
+            'payment_method': (ex['payment_method'] as String?) ?? 'cash',
+            'note': ex['note'],
+            'is_deleted': ((ex['is_deleted'] as int?) ?? 0) == 1,
+          };
+      try {
+        if (cleanExpenses.isNotEmpty) {
+          await _postRows(
+            config,
+            'expenses',
+            'id',
+            [for (final ex in cleanExpenses) mapExpense(ex)],
+            resolution: 'ignore-duplicates',
+          );
+        }
+        if (dirtyExpenses.isNotEmpty) {
+          await _postRows(
+            config,
+            'expenses',
+            'id',
+            [for (final ex in dirtyExpenses) mapExpense(ex)],
+            resolution: 'merge-duplicates',
+          );
+          await _appDb.db.transaction((txn) async {
+            for (final ex in dirtyExpenses) {
+              await txn.update(
+                'expenses',
+                {'is_dirty': 0},
+                where: 'id = ?',
+                whereArgs: [ex['id']],
+              );
+            }
+          });
+        }
+      } on _SupabaseHttpException catch (e) {
+        final missingTable = e.statusCode == 404 ||
+            e.body.contains('PGRST205') ||
+            e.body.contains('42P01');
+        if (!missingTable) rethrow;
+      }
+    }
+
     return (products.length, receipts.length, entries.length, sales.length);
   }
 
@@ -683,6 +733,10 @@ class SupabaseSyncService extends ChangeNotifier {
     final appSettings = await _fetchTableOptional(
       config,
       'app_settings?select=key,value&key=eq.admin_pin_hash',
+    );
+    final expenses = await _fetchTableOptional(
+      config,
+      'expenses?select=id,expense_date,category,amount_kurus,payment_method,note,is_deleted&order=id.asc',
     );
 
     await _appDb.db.transaction((txn) async {
@@ -937,6 +991,40 @@ class SupabaseSyncService extends ChangeNotifier {
             );
           }
         }
+      }
+
+      final dirtyExpenseRows =
+          await txn.query('expenses', columns: ['id'], where: 'is_dirty = 1');
+      final dirtyExpenseIds = {for (final ex in dirtyExpenseRows) ex['id'] as String};
+      for (final ex in expenses) {
+        final id = ex['id'] as String;
+        if (dirtyExpenseIds.contains(id)) continue;
+        final isDelRaw = ex['is_deleted'];
+        final isDelInt = isDelRaw is bool ? (isDelRaw ? 1 : 0) : (isDelRaw as int? ?? 0);
+        await txn.rawInsert(
+          '''
+          INSERT INTO expenses (
+            id, expense_date, category, amount_kurus, payment_method, note, is_deleted, is_dirty
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+          ON CONFLICT(id) DO UPDATE SET
+            expense_date = excluded.expense_date,
+            category = excluded.category,
+            amount_kurus = excluded.amount_kurus,
+            payment_method = excluded.payment_method,
+            note = excluded.note,
+            is_deleted = excluded.is_deleted,
+            is_dirty = 0
+          ''',
+          [
+            id,
+            DateTime.parse(ex['expense_date'] as String).toLocal().toIso8601String(),
+            ex['category'] as String,
+            (ex['amount_kurus'] as num).toInt(),
+            (ex['payment_method'] as String?) ?? 'cash',
+            ex['note'] as String?,
+            isDelInt,
+          ],
+        );
       }
 
       // Buluttan silinen ürünleri yerelden temizle (yalnızca buluttan ürün listesi geldiyse

@@ -14,6 +14,7 @@ String formatSalesReportText({
   List<SaleHistoryItem> sales = const [],
   int topProductsLimit = 10,
   bool includeProfit = true,
+  int totalExpensesKurus = 0,
 }) {
   final df = DateFormat('dd.MM.yyyy HH:mm');
   final cancelledCount = sales.where((s) => s.sale.isCancelled).length;
@@ -58,13 +59,31 @@ String formatSalesReportText({
     );
   }
   if (includeProfit && summary.costedRevenueKurus > 0) {
-    final profit = summary.estimatedProfitKurus;
-    final sign = profit > 0 ? '+' : '';
+    final grossProfit = summary.estimatedProfitKurus;
+    final sign = grossProfit > 0 ? '+' : '';
     final note = summary.uncostedItemCount > 0
         ? ' (${summary.uncostedItemCount} kalem alışsız)'
         : '';
+    if (totalExpensesKurus > 0) {
+      buf.writeln(
+        '• Brüt Satış Kârı: $sign${Money.format(grossProfit, withSymbol: true)}$note',
+      );
+      buf.writeln(
+        '• Dönem Giderleri: -${Money.format(totalExpensesKurus, withSymbol: true)}',
+      );
+      final netProfit = grossProfit - totalExpensesKurus;
+      final netSign = netProfit > 0 ? '+' : '';
+      buf.writeln(
+        '• Net Kâr (Giderler Sonrası): $netSign${Money.format(netProfit, withSymbol: true)}',
+      );
+    } else {
+      buf.writeln(
+        '• Tahmini Net Kâr: $sign${Money.format(grossProfit, withSymbol: true)}$note',
+      );
+    }
+  } else if (includeProfit && totalExpensesKurus > 0) {
     buf.writeln(
-      '• Tahmini Net Kâr: $sign${Money.format(profit, withSymbol: true)}$note',
+      '• Dönem Giderleri: -${Money.format(totalExpensesKurus, withSymbol: true)}',
     );
   }
 

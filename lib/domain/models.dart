@@ -528,3 +528,80 @@ class SupplierSummary {
 
   int get totalDocumentCount => receiptCount + invoiceCount;
 }
+
+/// İşletme gider/masraf kaydı (kira, maaş, elektrik, yemek, günlük ihtiyaç vb.).
+class Expense {
+  static const List<String> defaultCategories = [
+    'Kira',
+    'Maaş',
+    'Elektrik',
+    'Su / Doğalgaz',
+    'Yemek / Çay',
+    'Kargo / Nakliye',
+    'Günlük İhtiyaç',
+    'Vergi / Muhasebe',
+    'Diğer',
+  ];
+
+  final String id; // UUID
+  final DateTime expenseDate;
+  final String category;
+  final int amountKurus;
+  final PaymentMethod paymentMethod;
+  final String? note;
+  final bool isDeleted;
+
+  const Expense({
+    required this.id,
+    required this.expenseDate,
+    required this.category,
+    required this.amountKurus,
+    this.paymentMethod = PaymentMethod.cash,
+    this.note,
+    this.isDeleted = false,
+  });
+
+  factory Expense.fromMap(Map<String, Object?> m) => Expense(
+        id: m['id'] as String,
+        expenseDate: DateTime.parse(m['expense_date'] as String).toLocal(),
+        category: m['category'] as String,
+        amountKurus: (m['amount_kurus'] as num).toInt(),
+        paymentMethod: PaymentMethod.fromDb((m['payment_method'] as String?) ?? 'cash'),
+        note: m['note'] as String?,
+        isDeleted: ((m['is_deleted'] as int?) ?? 0) == 1,
+      );
+
+  Map<String, Object?> toMap() => {
+        'id': id,
+        'expense_date': expenseDate.toIso8601String(),
+        'category': category,
+        'amount_kurus': amountKurus,
+        'payment_method': paymentMethod.dbValue,
+        'note': note,
+        'is_deleted': isDeleted ? 1 : 0,
+      };
+}
+
+class ExpenseSummary {
+  final int count;
+  final int totalKurus;
+  final int cashTotalKurus;
+  final int cardTotalKurus;
+  final Map<String, int> byCategory;
+
+  const ExpenseSummary({
+    required this.count,
+    required this.totalKurus,
+    required this.cashTotalKurus,
+    required this.cardTotalKurus,
+    required this.byCategory,
+  });
+
+  static const empty = ExpenseSummary(
+    count: 0,
+    totalKurus: 0,
+    cashTotalKurus: 0,
+    cardTotalKurus: 0,
+    byCategory: {},
+  );
+}

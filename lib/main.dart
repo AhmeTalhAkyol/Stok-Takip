@@ -8,6 +8,7 @@ import 'core/theme_controller.dart';
 import 'core/trusted_clock.dart';
 import 'data/app_database.dart';
 import 'data/draft_store.dart';
+import 'data/expense_repository.dart';
 import 'data/product_repository.dart';
 import 'data/product_transfer_service.dart';
 import 'data/receipt_repository.dart';
@@ -52,6 +53,7 @@ class StokTakipApp extends StatelessWidget {
         Provider(create: (_) => ProductRepository(db)),
         Provider(create: (_) => ReceiptRepository(db)),
         Provider(create: (_) => SaleRepository(db)),
+        Provider(create: (_) => ExpenseRepository(db)),
         Provider(create: (_) => DayCutoffStore(db)),
         Provider(create: (_) => DraftStore(db)),
         Provider(create: (_) => ProductTransferService(db)),

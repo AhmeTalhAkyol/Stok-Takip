@@ -309,6 +309,19 @@ create table if not exists public.app_settings (
 );
 alter table public.app_settings disable row level security;
 
+create table if not exists public.expenses (
+  id uuid primary key,
+  expense_date timestamptz not null,
+  category text not null,
+  amount_kurus integer not null check (amount_kurus >= 0),
+  payment_method text not null default 'cash' check (payment_method in ('cash', 'card')),
+  note text,
+  is_deleted boolean not null default false,
+  created_at timestamptz not null default now()
+);
+create index if not exists idx_expenses_date on public.expenses(expense_date desc);
+alter table public.expenses disable row level security;
+
 -- Veritabanını yanlışlıkla veya API üzerinden silinmekten koru:
 -- İstemci (anon/authenticated) ekleme, güncelleme ve okuma yapabilir; DELETE/TRUNCATE yasaktır.
 revoke delete, truncate on
@@ -318,5 +331,6 @@ revoke delete, truncate on
   public.sales,
   public.sale_items,
   public.stock_adjustments,
-  public.app_settings
+  public.app_settings,
+  public.expenses
 from anon, authenticated;

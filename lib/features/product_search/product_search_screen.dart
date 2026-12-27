@@ -16,6 +16,7 @@ import '../../data/product_repository.dart';
 import '../../data/supabase_sync_service.dart';
 import '../../domain/models.dart';
 import '../data_transfer/data_transfer_screen.dart';
+import '../expenses/expenses_screen.dart';
 import '../receipt/supplier_summary_screen.dart';
 import 'bulk_price_update_screen.dart';
 import 'expiry_alerts_screen.dart';
@@ -261,6 +262,8 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
                   page = const BulkPriceUpdateScreen();
                 case 'suppliers':
                   page = const SupplierSummaryScreen();
+                case 'expenses':
+                  page = const ExpensesScreen();
                 case 'transfer':
                   page = const DataTransferScreen();
               }
@@ -305,6 +308,15 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(Icons.storefront_outlined),
                     title: Text('Tedarikçi Özeti'),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'expenses',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.account_balance_wallet_outlined),
+                    title: Text('Giderler & Masraflar'),
                   ),
                 ),
                 PopupMenuDivider(),
