@@ -22,6 +22,7 @@ create table if not exists public.receipts (
   total_amount_kurus integer not null check (total_amount_kurus >= 0),
   doc_type text not null default 'receipt' check (doc_type in ('receipt', 'invoice')),
   photo_url text,
+  is_deleted boolean not null default false,
   created_at timestamptz not null default now()
 );
 
@@ -118,14 +119,27 @@ language plpgsql
 security invoker
 set search_path = ''
 as $$
+declare
+  v_receipt_deleted boolean;
 begin
   if (tg_op = 'INSERT') then
-    update public.products
-       set current_stock = current_stock + new.quantity,
-           updated_at = now()
-     where barcode = new.barcode;
+    select coalesce(is_deleted, false) into v_receipt_deleted
+      from public.receipts
+     where id = new.receipt_id;
+    if not coalesce(v_receipt_deleted, false) then
+      update public.products
+         set current_stock = current_stock + new.quantity,
+             updated_at = now()
+       where barcode = new.barcode;
+    end if;
     return new;
   elsif (tg_op = 'UPDATE') then
+    select coalesce(is_deleted, false) into v_receipt_deleted
+      from public.receipts
+     where id = new.receipt_id;
+    if coalesce(v_receipt_deleted, false) then
+      return new;
+    end if;
     if (old.barcode <> new.barcode) then
       update public.products
          set current_stock = current_stock - old.quantity,
@@ -143,10 +157,15 @@ begin
     end if;
     return new;
   elsif (tg_op = 'DELETE') then
-    update public.products
-       set current_stock = current_stock - old.quantity,
-           updated_at = now()
-     where barcode = old.barcode;
+    select coalesce(is_deleted, false) into v_receipt_deleted
+      from public.receipts
+     where id = old.receipt_id;
+    if not coalesce(v_receipt_deleted, false) then
+      update public.products
+         set current_stock = current_stock - old.quantity,
+             updated_at = now()
+       where barcode = old.barcode;
+    end if;
     return old;
   end if;
   return null;
@@ -157,6 +176,35 @@ drop trigger if exists trg_stock_entries_delta on public.stock_entries;
 create trigger trg_stock_entries_delta
 after insert or update or delete on public.stock_entries
 for each row execute function public.apply_stock_entry_delta();
+
+-- Fiş/fatura silme (soft-delete): is_deleted false -> true olunca stokları geri düşer.
+create or replace function public.apply_receipt_delete_delta()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+begin
+  if (old.is_deleted = false and new.is_deleted = true) then
+    update public.products p
+       set current_stock = p.current_stock - e.qty,
+           updated_at = now()
+      from (
+        select barcode, sum(quantity)::integer as qty
+          from public.stock_entries
+         where receipt_id = new.id
+         group by barcode
+      ) e
+     where p.barcode = e.barcode;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_receipts_delete_delta on public.receipts;
+create trigger trg_receipts_delete_delta
+after update of is_deleted on public.receipts
+for each row execute function public.apply_receipt_delete_delta();
 
 -- Not: Kapalı ekip/test kullanımında hızlı başlamak için RLS kapalı bırakılabilir;
 -- üretime geçerken kendi Supabase Auth + RLS politikalarınızı eklemeniz önerilir.

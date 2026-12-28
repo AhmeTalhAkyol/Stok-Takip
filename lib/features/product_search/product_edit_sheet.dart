@@ -50,12 +50,30 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
   late final TextEditingController _purchasePrice;
   late final TextEditingController _sellPrice;
   late final TextEditingController _packSize;
+  late final String _initialBarcodeText;
+  late final String _initialNameText;
+  late final String _initialPurchaseText;
   late final String _initialSellGrossText;
+  late final String _initialPackText;
+  late final int _initialVatRate;
+  late final bool _initialIsWeighted;
+  late final bool _initialIsActive;
   late int _vatRate;
   late bool _isWeighted;
   late bool _isActive;
+  bool _confirmingDiscard = false;
 
   bool get _isEdit => widget.product != null;
+
+  bool get _hasUnsavedChanges =>
+      _barcode.text != _initialBarcodeText ||
+      _name.text != _initialNameText ||
+      _purchasePrice.text != _initialPurchaseText ||
+      _sellPrice.text != _initialSellGrossText ||
+      _packSize.text != _initialPackText ||
+      _vatRate != _initialVatRate ||
+      _isWeighted != _initialIsWeighted ||
+      _isActive != _initialIsActive;
 
   @override
   void initState() {
@@ -63,20 +81,66 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
     final p = widget.product;
     final initialRaw = p?.barcode ?? widget.initialBarcode ?? '';
     final parsedScale = p == null ? ScaleBarcode.tryParse(initialRaw) : null;
-    _barcode = TextEditingController(text: parsedScale?.productKey ?? initialRaw);
-    _name = TextEditingController(text: p?.name ?? '');
-    _purchasePrice = TextEditingController(
-      text: p != null && p.purchasePriceKurus > 0 ? Money.format(p.purchasePriceKurus) : '',
-    );
+    _initialBarcodeText = parsedScale?.productKey ?? initialRaw;
+    _initialNameText = p?.name ?? '';
+    _initialPurchaseText =
+        p != null && p.purchasePriceKurus > 0 ? Money.format(p.purchasePriceKurus) : '';
     _initialSellGrossText =
         p != null && p.sellingPriceKurus > 0 ? Money.format(p.sellingPriceWithVatKurus) : '';
+    _initialPackText = p?.packSize?.toString() ?? '';
+    _initialVatRate = p?.vatRate ?? 1;
+    _initialIsWeighted = p?.isWeighted ?? (parsedScale != null);
+    _initialIsActive = p?.isActive ?? true;
+
+    _barcode = TextEditingController(text: _initialBarcodeText);
+    _name = TextEditingController(text: _initialNameText);
+    _purchasePrice = TextEditingController(text: _initialPurchaseText);
     _sellPrice = TextEditingController(text: _initialSellGrossText);
-    _packSize = TextEditingController(text: p?.packSize?.toString() ?? '');
-    _vatRate = p?.vatRate ?? 1;
-    _isWeighted = p?.isWeighted ?? (parsedScale != null);
-    _isActive = p?.isActive ?? true;
+    _packSize = TextEditingController(text: _initialPackText);
+    _vatRate = _initialVatRate;
+    _isWeighted = _initialIsWeighted;
+    _isActive = _initialIsActive;
     _purchasePrice.addListener(_onPriceChanged);
     _sellPrice.addListener(_onPriceChanged);
+  }
+
+  Future<void> _handlePopAttempt() async {
+    if (!_hasUnsavedChanges) {
+      if (mounted) Navigator.pop(context);
+      return;
+    }
+    if (_confirmingDiscard) return;
+    _confirmingDiscard = true;
+    try {
+      final discard = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Değişiklikler kaydedilmedi'),
+          content: const Text(
+            'Yaptığınız değişiklikler kaydedilmeyecek. Çıkmak istediğinize emin misiniz?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Devam Et'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: Theme.of(ctx).colorScheme.error,
+                foregroundColor: Theme.of(ctx).colorScheme.onError,
+              ),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Kaydetmeden Çık'),
+            ),
+          ],
+        ),
+      );
+      if (discard == true && mounted) {
+        Navigator.pop(context);
+      }
+    } finally {
+      _confirmingDiscard = false;
+    }
   }
 
   void _onPriceChanged() => setState(() {});
@@ -129,14 +193,20 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
     final theme = Theme.of(context);
     final p = widget.product;
 
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
-            child: Form(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        _handlePopAttempt();
+      },
+      child: Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: Form(
               key: _formKey,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -316,7 +386,7 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
                     children: [
                       Expanded(
                         child: OutlinedButton(
-                          onPressed: () => Navigator.pop(context),
+                          onPressed: _handlePopAttempt,
                           child: const Text('Vazgeç'),
                         ),
                       ),
@@ -337,6 +407,7 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
           ),
         ),
       ),
+    ),
     );
   }
 

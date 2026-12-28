@@ -285,7 +285,7 @@ class SupabaseSyncService extends ChangeNotifier {
       SELECT
         p.barcode,
         p.current_stock,
-        COALESCE((SELECT SUM(se.quantity) FROM stock_entries se WHERE se.barcode = p.barcode), 0) AS in_qty,
+        COALESCE((SELECT SUM(se.quantity) FROM stock_entries se JOIN receipts r ON r.id = se.receipt_id WHERE se.barcode = p.barcode AND COALESCE(r.is_deleted, 0) = 0), 0) AS in_qty,
         COALESCE((SELECT SUM(si.quantity - COALESCE(si.returned_quantity, 0)) FROM sale_items si JOIN sales s ON s.id = si.sale_id WHERE si.barcode = p.barcode AND COALESCE(s.is_cancelled, 0) = 0), 0) AS out_qty,
         COALESCE((SELECT SUM(sa.delta) FROM stock_adjustments sa WHERE sa.barcode = p.barcode), 0) AS adj_qty
       FROM products p
@@ -410,6 +410,7 @@ class SupabaseSyncService extends ChangeNotifier {
           'total_amount_kurus': r['total_amount_kurus'],
           'doc_type': (r['doc_type'] as String?) ?? 'receipt',
           'photo_url': uploadedUrls[id] ?? r['photo_url'],
+          'is_deleted': ((r['is_deleted'] as int?) ?? 0) == 1,
         };
       }
       if (cleanReceipts.isNotEmpty) {
@@ -712,7 +713,7 @@ class SupabaseSyncService extends ChangeNotifier {
     );
     final receipts = await _fetchTable(
       config,
-      'receipts?select=id,supplier_name,receipt_no,receipt_date,total_amount_kurus,doc_type,photo_url&order=id.asc',
+      'receipts?select=id,supplier_name,receipt_no,receipt_date,total_amount_kurus,doc_type,photo_url,is_deleted&order=id.asc',
     );
     final entries = await _fetchTable(
       config,
@@ -823,12 +824,14 @@ class SupabaseSyncService extends ChangeNotifier {
       for (final r in receipts) {
         final id = r['id'] as String;
         if (dirtyReceiptIds.contains(id)) continue;
+        final isDelRaw = r['is_deleted'];
+        final isDelInt = isDelRaw is bool ? (isDelRaw ? 1 : 0) : (isDelRaw as int? ?? 0);
         await txn.rawInsert(
           '''
           INSERT INTO receipts (
             id, supplier_name, receipt_no, receipt_date,
-            total_amount_kurus, doc_type, photo_local_path, photo_url, is_dirty
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
+            total_amount_kurus, doc_type, photo_local_path, photo_url, is_deleted, is_dirty
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
           ON CONFLICT(id) DO UPDATE SET
             supplier_name = excluded.supplier_name,
             receipt_no = excluded.receipt_no,
@@ -837,6 +840,7 @@ class SupabaseSyncService extends ChangeNotifier {
             doc_type = excluded.doc_type,
             photo_local_path = excluded.photo_local_path,
             photo_url = excluded.photo_url,
+            is_deleted = excluded.is_deleted,
             is_dirty = 0
           ''',
           [
@@ -848,6 +852,7 @@ class SupabaseSyncService extends ChangeNotifier {
             (r['doc_type'] as String?) ?? 'receipt',
             localPhotos[id],
             r['photo_url'] as String?,
+            isDelInt,
           ],
         );
       }

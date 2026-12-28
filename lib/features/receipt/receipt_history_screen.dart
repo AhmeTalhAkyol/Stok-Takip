@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/money.dart';
 import '../../core/receipt_photo_helper.dart';
+import '../../core/role_controller.dart';
 import '../../core/scale_barcode.dart';
 import '../../core/trusted_clock.dart';
 import '../../data/receipt_repository.dart';
@@ -877,12 +878,55 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
     messenger.showSnackBar(const SnackBar(content: Text('Satır ve stok güncellendi.')));
   }
 
+  Future<void> _deleteReceipt() async {
+    final r = _summary.receipt;
+    final repo = context.read<ReceiptRepository>();
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('${r.docType.label} silinsin mi?'),
+        content: Text(
+          '"${r.supplierName}" (${DateFormat('dd.MM.yyyy').format(r.receiptDate)}) '
+          'belgesi silinecek ve içindeki tüm ürünlerin stokları otomatik olarak geri düşülecek.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Vazgeç'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Sil ve Stokları Düş'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+
+    final deleted = await repo.deleteReceipt(r.id);
+    if (deleted) {
+      _triggerAutoSync();
+      messenger.showSnackBar(
+        SnackBar(content: Text('${r.docType.label} silindi, stoklar geri düşüldü.')),
+      );
+      navigator.pop(true);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final summary = _summary;
     final r = summary.receipt;
     final theme = Theme.of(context);
     final diff = summary.differenceKurus;
+    final isAdmin = isAdminRole(context);
 
     return PopScope(
       canPop: false,
@@ -903,6 +947,12 @@ class _ReceiptDetailScreenState extends State<ReceiptDetailScreen> {
               icon: const Icon(Icons.edit_outlined),
               onPressed: _editHeader,
             ),
+            if (isAdmin)
+              IconButton(
+                tooltip: '${r.docType.label} sil',
+                icon: Icon(Icons.delete_outline, color: theme.colorScheme.error),
+                onPressed: _deleteReceipt,
+              ),
           ],
         ),
       body: Align(

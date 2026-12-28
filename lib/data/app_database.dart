@@ -5,7 +5,7 @@ class AppDatabase {
   AppDatabase._(this.db);
   final Database db;
 
-  static const _version = 14;
+  static const _version = 15;
 
   /// [path] verilmezse uygulamanın veritabanı klasörü kullanılır.
   /// Testlerde [inMemoryDatabasePath] verilebilir.
@@ -87,6 +87,11 @@ class AppDatabase {
         if (oldV < 14) {
           await _createExpensesTable(db);
         }
+        if (oldV < 15) {
+          await db.execute(
+            'ALTER TABLE receipts ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0',
+          );
+        }
       },
     );
     return AppDatabase._(db);
@@ -119,6 +124,7 @@ class AppDatabase {
         doc_type TEXT NOT NULL DEFAULT 'receipt',
         photo_local_path TEXT,
         photo_url TEXT,
+        is_deleted INTEGER NOT NULL DEFAULT 0,
         is_dirty INTEGER NOT NULL DEFAULT 0
       )''');
 

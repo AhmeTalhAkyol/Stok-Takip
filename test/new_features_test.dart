@@ -474,4 +474,47 @@ void main() {
     ));
     expect(await products.nextInternalBarcode(), '200002');
   });
+
+  test('Fis/fatura silme (soft-delete) stoklari geri duser, listelerden cikarir ve idempotenttir',
+      () async {
+    await products.insert(const Product(
+      barcode: '8697000000001',
+      name: 'Silinecek Fis Urunu',
+      sellingPriceKurus: 5000,
+      currentStock: 2,
+    ));
+
+    final r = Receipt(
+      id: 'rcpt-del-1',
+      supplierName: 'Test Tedarikci',
+      receiptDate: DateTime(2026, 12, 28, 9, 0),
+      totalAmountKurus: 30000,
+      docType: ReceiptType.invoice,
+    );
+    await receipts.confirmReceipt(r, [
+      const StockEntry(
+        id: 'ent-del-1',
+        receiptId: 'rcpt-del-1',
+        barcode: '8697000000001',
+        quantity: 6,
+        unitPurchasePriceKurus: 5000,
+        vatRate: 20,
+      ),
+    ]);
+
+    expect((await products.getByBarcode('8697000000001'))!.currentStock, 8);
+    expect((await receipts.listReceipts()).length, 1);
+
+    // Sil -> stok 8'den 2'ye geri dusmeli
+    expect(await receipts.deleteReceipt('rcpt-del-1'), isTrue);
+    expect((await products.getByBarcode('8697000000001'))!.currentStock, 2);
+    expect(await receipts.listReceipts(), isEmpty);
+    expect(await receipts.listSupplierSummaries(), isEmpty);
+    expect(await products.lastPurchase('8697000000001'), isNull);
+    expect(await products.purchaseHistory('8697000000001'), isEmpty);
+
+    // Tekrar silmeye calisirsak idempotent olmali (stok tekrar dusmemeli)
+    expect(await receipts.deleteReceipt('rcpt-del-1'), isFalse);
+    expect((await products.getByBarcode('8697000000001'))!.currentStock, 2);
+  });
 }

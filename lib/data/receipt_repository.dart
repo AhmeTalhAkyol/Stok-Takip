@@ -82,6 +82,7 @@ class ReceiptRepository {
       FROM receipts r
       LEFT JOIN stock_entries e ON e.receipt_id = r.id
       LEFT JOIN products p ON p.barcode = e.barcode
+      WHERE COALESCE(r.is_deleted, 0) = 0
       GROUP BY r.id
       ORDER BY r.receipt_date DESC, r.rowid DESC
     ''');
@@ -98,6 +99,7 @@ class ReceiptRepository {
       JOIN receipts r ON r.id = e.receipt_id
       LEFT JOIN products p ON p.barcode = e.barcode
       WHERE r.doc_type = 'invoice'
+        AND COALESCE(r.is_deleted, 0) = 0
     ''');
     final vatByReceiptId = <String, int>{};
     for (final m in invoiceVatRows) {
@@ -142,7 +144,9 @@ class ReceiptRepository {
 
   /// Kayıt bulunan tüm (yıl, ay) çiftlerini en yeniden eskiye döndürür.
   Future<List<({int year, int month})>> listAvailableMonths() async {
-    final rows = await _appDb.db.rawQuery('SELECT receipt_date FROM receipts');
+    final rows = await _appDb.db.rawQuery(
+      'SELECT receipt_date FROM receipts WHERE COALESCE(is_deleted, 0) = 0',
+    );
     final set = <({int year, int month})>{};
     for (final r in rows) {
       final d = DateTime.parse(r['receipt_date'] as String).toLocal();
@@ -160,7 +164,7 @@ class ReceiptRepository {
   /// [year] ve [month] verilirse yalnızca o aydaki faturaları toplar.
   Future<InvoiceVatSummary> getInvoiceVatSummary({int? year, int? month}) async {
     final invoiceRows = await _appDb.db.rawQuery(
-      "SELECT id, receipt_date FROM receipts WHERE doc_type = 'invoice'",
+      "SELECT id, receipt_date FROM receipts WHERE doc_type = 'invoice' AND COALESCE(is_deleted, 0) = 0",
     );
     final matchingIds = <String>{};
     for (final r in invoiceRows) {
@@ -403,6 +407,7 @@ class ReceiptRepository {
       WHERE e.expiry_date IS NOT NULL
         AND e.expiry_date != ''
         AND p.is_active = 1
+        AND COALESCE(r.is_deleted, 0) = 0
       ORDER BY e.expiry_date ASC, p.name COLLATE NOCASE
     ''');
 
@@ -435,6 +440,7 @@ class ReceiptRepository {
     final rows = await _appDb.db.rawQuery('''
       SELECT supplier_name, receipt_date, total_amount_kurus, doc_type
       FROM receipts
+      WHERE COALESCE(is_deleted, 0) = 0
       ORDER BY receipt_date DESC, rowid DESC
     ''');
 
@@ -487,5 +493,36 @@ class ReceiptRepository {
         ),
     ]..sort((a, b) => b.totalAmountKurus.compareTo(a.totalAmountKurus));
     return list;
+  }
+
+  /// Onaylanmış bir fiş/faturayı siler (soft-delete) ve belgedeki tüm ürün
+  /// stoklarını TEK SQLite transaction içinde geri düşer.
+  /// Zaten silinmişse tekrar stok düşmez (idempotent).
+  Future<bool> deleteReceipt(String receiptId) async {
+    return _appDb.db.transaction((txn) async {
+      final rows = await txn.query('receipts', where: 'id = ?', whereArgs: [receiptId]);
+      if (rows.isEmpty) throw StateError('Belge bulunamadı: $receiptId');
+      if (((rows.first['is_deleted'] as int?) ?? 0) == 1) return false;
+
+      final entries = await txn.query(
+        'stock_entries',
+        where: 'receipt_id = ?',
+        whereArgs: [receiptId],
+      );
+      for (final e in entries) {
+        await txn.rawUpdate(
+          'UPDATE products SET current_stock = current_stock - ? WHERE barcode = ?',
+          [(e['quantity'] as num).toInt(), e['barcode'] as String],
+        );
+      }
+
+      await txn.update(
+        'receipts',
+        {'is_deleted': 1, 'is_dirty': 1},
+        where: 'id = ?',
+        whereArgs: [receiptId],
+      );
+      return true;
+    });
   }
 }

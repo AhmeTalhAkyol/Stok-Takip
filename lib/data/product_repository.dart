@@ -149,7 +149,7 @@ class ProductRepository {
     final rows = await (executor ?? _db).rawQuery('''
       SELECT r.receipt_date AS d, e.quantity AS q, e.unit_purchase_price_kurus AS p
       FROM stock_entries e JOIN receipts r ON r.id = e.receipt_id
-      WHERE e.barcode = ?
+      WHERE e.barcode = ? AND COALESCE(r.is_deleted, 0) = 0
       ORDER BY r.receipt_date DESC, e.rowid DESC
       LIMIT 1''', [barcode]);
     if (rows.isEmpty) return null;
@@ -178,7 +178,7 @@ class ProductRepository {
       FROM stock_entries e
       JOIN receipts r ON r.id = e.receipt_id
       LEFT JOIN products p ON p.barcode = e.barcode
-      WHERE e.barcode = ?
+      WHERE e.barcode = ? AND COALESCE(r.is_deleted, 0) = 0
       ORDER BY r.receipt_date ASC, e.rowid ASC
     ''', [barcode]);
     return [
@@ -246,6 +246,7 @@ class ProductRepository {
     final lastRows = await _db.rawQuery('''
       SELECT e.barcode, r.receipt_date AS d, e.quantity AS q, e.unit_purchase_price_kurus AS p
       FROM stock_entries e JOIN receipts r ON r.id = e.receipt_id
+      WHERE COALESCE(r.is_deleted, 0) = 0
       ORDER BY r.receipt_date DESC, e.rowid DESC
     ''');
     final lastByBarcode = <String, LastPurchase>{};

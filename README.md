@@ -20,7 +20,7 @@ Perakende işletmeler, aktarlar ve marketler için geliştirilmiş **çevrim dı
   - Özelleştirilebilir gün sonu kesim saati (varsayılan `22:00`) veya manuel **"Şimdi Gün Sonu Kapat"**, günlük / 7 günlük / aylık satış, ürün bazında kg/adet, **Giderler & Masraflar** (kira, maaş, elektrik, yemek, günlük ihtiyaç vb.), giderler sonrası **ay sonu net kâr** raporları ve **tek tıkla WhatsApp / metin paylaşımı**.
 - **Mal Kabul, SKT & Fiş/Fatura Yönetimi**
   - Adetli ve kiloluk (terazi) ürünlerde mal kabul, otomatik taslak kaydetme (uygulama kapansa bile kaybolmaz), fiş dip toplamı doğrulama ve tek SQLite transaction ile atomik stok artışı.
-  - **Fiş/fatura fotoğrafı** ekleme (Supabase Storage senkronizasyonlu), onaylanan fiş/fatura başlık ve satır düzeltme, aylık filtreleme ve **Tedarikçi Özeti**.
+  - **Fiş/fatura fotoğrafı** ekleme (Supabase Storage senkronizasyonlu), onaylanan fiş/fatura başlık ve satır düzeltme, **Admin fiş/fatura silme** (stokları otomatik geri düşerek), aylık filtreleme ve **Tedarikçi Özeti**.
   - **SKT (Son Kullanma Tarihi) takibi**, yaklaşan/geçmiş SKT uyarıları, düşen/biten stok filtresi ve **Stok Düzeltme Geçmişi** (sayım/fire).
 - **Evrensel Excel / CSV İçe Aktarma & Tam JSON Yedekleme**
   - Çok sayfalı, çok satırlı başlıklı ve tekrar eden ara başlıklı marka/tedarikçi `.xlsx` ve `.csv` fiyat listelerini otomatik tanır.
@@ -82,5 +82,5 @@ lib/
     └── data_transfer/   # Excel/CSV sütun eşleştirme, JSON yedekleme, Supabase senkronizasyonu
 supabase/
 └── schema.sql   # PostgreSQL tabloları, stok/iptal trigger'ları ve silme koruması
-test/            # Birim ve widget testleri (96 test)
+test/            # Birim ve widget testleri (99 test)
 ```

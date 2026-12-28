@@ -137,6 +137,7 @@ class SaleRepository {
       SELECT e.barcode, e.unit_purchase_price_kurus
       FROM stock_entries e
       JOIN receipts r ON r.id = e.receipt_id
+      WHERE COALESCE(r.is_deleted, 0) = 0
       ORDER BY r.receipt_date DESC, e.rowid DESC
     ''');
     final latestReceiptCostByBarcode = <String, int>{};

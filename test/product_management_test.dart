@@ -256,5 +256,42 @@ void main() {
       expect(p.name, 'Süt 1L');
       expect(p.currentStock, 8);
     });
+
+    testWidgets('değişiklik yapıldıysa geri/vazgeç çıkışında onay penceresi çıkar', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(800, 1400));
+      await tester.pumpWidget(MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () => showProductEditSheet(context),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      // Ürün adı gir -> değişiklik oldu
+      await tester.enterText(find.widgetWithText(TextFormField, 'Ürün adı *'), 'Yeni Bitki Çayı');
+      await tester.pump();
+
+      // Vazgeç'e bas -> uyarı pop-up'ı çıkmalı
+      await tester.tap(find.text('Vazgeç'));
+      await tester.pumpAndSettle();
+      expect(find.text('Değişiklikler kaydedilmedi'), findsOneWidget);
+
+      // Devam Et'e bas -> form kapanmamalı
+      await tester.tap(find.text('Devam Et'));
+      await tester.pumpAndSettle();
+      expect(find.text('Yeni Ürün'), findsOneWidget);
+
+      // Tekrar Vazgeç -> Kaydetmeden Çık -> form kapanmalı
+      await tester.tap(find.text('Vazgeç'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Kaydetmeden Çık'));
+      await tester.pumpAndSettle();
+      expect(find.text('Yeni Ürün'), findsNothing);
+    });
   });
 }
