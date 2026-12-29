@@ -102,7 +102,7 @@ class _ReceiptConfirmSheetState extends State<ReceiptConfirmSheet> {
                   inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
                   style: theme.textTheme.headlineSmall,
                   decoration: InputDecoration(
-                    labelText: 'Fiş dip toplamı (₺)',
+                    labelText: draft.isInvoice ? 'Fatura dip toplamı (₺)' : 'Fiş dip toplamı (₺)',
                     suffixText: '₺',
                     border: const OutlineInputBorder(),
                     suffixIcon: IconButton(
@@ -129,7 +129,7 @@ class _ReceiptConfirmSheetState extends State<ReceiptConfirmSheet> {
                           child: Text(ok
                               ? 'Toplamlar eşleşiyor.'
                               : 'Fark: ${diff > 0 ? '+' : ''}${Money.format(diff, withSymbol: true)} '
-                                  '(fiş ${diff > 0 ? 'fazla' : 'eksik'})'),
+                                  '(${draft.isInvoice ? 'fatura' : 'fiş'} ${diff > 0 ? 'fazla' : 'eksik'})'),
                         ),
                       ],
                     ),

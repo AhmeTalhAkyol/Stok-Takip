@@ -76,6 +76,7 @@ alter table public.products add column if not exists vat_rate integer not null d
 alter table public.products add column if not exists is_weighted boolean not null default false;
 alter table public.receipts add column if not exists doc_type text not null default 'receipt' check (doc_type in ('receipt', 'invoice'));
 alter table public.receipts add column if not exists photo_url text;
+alter table public.receipts add column if not exists is_deleted boolean not null default false;
 alter table public.stock_entries add column if not exists vat_rate integer not null default 1;
 alter table public.stock_entries add column if not exists expiry_date date;
 alter table public.sales add column if not exists is_cancelled boolean not null default false;

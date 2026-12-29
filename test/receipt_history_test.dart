@@ -237,4 +237,61 @@ void main() {
     });
     expect(after.receipt.hasPhoto, false);
   });
+
+  test('updateReceiptHeader Fiş -> Fatura geçişinde satır KDV oranlarını ürün kartından doldurur',
+      () async {
+    await products.insert(const Product(barcode: '0020', name: 'Şampuan', vatRate: 20));
+    await receipts.confirmReceipt(
+      Receipt(
+        id: 'r-fis',
+        supplierName: 'Kozmetik AŞ',
+        receiptDate: DateTime(2026, 4, 1),
+        totalAmountKurus: 12000,
+        docType: ReceiptType.receipt,
+      ),
+      const [
+        StockEntry(
+          id: 'e-fis-1',
+          receiptId: 'r-fis',
+          barcode: '0020',
+          quantity: 1,
+          unitPurchasePriceKurus: 12000,
+          vatRate: 0,
+        ),
+      ],
+    );
+
+    // Fiş -> Fatura geçişi: satır KDV oranı ürün kartından (%20) dolmalı
+    await receipts.updateReceiptHeader(Receipt(
+      id: 'r-fis',
+      supplierName: 'Kozmetik AŞ',
+      receiptDate: DateTime(2026, 4, 1),
+      totalAmountKurus: 12000,
+      docType: ReceiptType.invoice,
+    ));
+
+    final entries = await receipts.getEntries('r-fis');
+    expect(entries.single.entry.vatRate, 20);
+    final summary = (await receipts.getSummaryById('r-fis'))!;
+    expect(summary.totalVatKurus, 2000);
+
+    // Fatura satırını bilinçli olarak %0 yaptıktan sonra başlık düzenlenirse %0 korunmalı
+    await receipts.updateEntry(const StockEntry(
+      id: 'e-fis-1',
+      receiptId: 'r-fis',
+      barcode: '0020',
+      quantity: 1,
+      unitPurchasePriceKurus: 12000,
+      vatRate: 0,
+    ));
+    await receipts.updateReceiptHeader(Receipt(
+      id: 'r-fis',
+      supplierName: 'Kozmetik AŞ Güncel',
+      receiptDate: DateTime(2026, 4, 1),
+      totalAmountKurus: 12000,
+      docType: ReceiptType.invoice,
+    ));
+    final entriesAfterHeaderEdit = await receipts.getEntries('r-fis');
+    expect(entriesAfterHeaderEdit.single.entry.vatRate, 0);
+  });
 }

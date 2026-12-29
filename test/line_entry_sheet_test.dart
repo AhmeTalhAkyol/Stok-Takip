@@ -254,4 +254,29 @@ void main() {
     expect(r.newProduct!.sellingPriceKurus, 10000); // 120 TL KDV dahil -> 100 TL KDV hariç
     expect(r.newProduct!.purchasePriceKurus, 5000); // 60 TL KDV dahil -> 50 TL KDV hariç
   });
+
+  testWidgets(
+      'fiş (KDV\'siz) modunda önceki alış kaydı yoksa ürünün KDV dahil alış fiyatı doldurulur',
+      (tester) async {
+    const cosmetic = Product(
+      barcode: '0012345',
+      name: 'Şampuan',
+      purchasePriceKurus: 10000, // 100 TL KDV hariç -> %20 ile 120 TL KDV dahil
+      vatRate: 20,
+    );
+    final r = await _open(
+      tester,
+      product: cosmetic,
+      includeVat: false,
+      interact: () async {
+        expect(find.text('120,00'), findsOneWidget);
+        await tester.tap(find.text('+6'));
+        await tester.pump();
+        expect(find.text('Satır toplamı: 720,00 ₺'), findsOneWidget);
+        await tester.tap(find.text('Taslağa ekle'));
+      },
+    );
+    expect(r!.unitPriceKurus, 12000);
+    expect(r.vatRate, 0);
+  });
 }

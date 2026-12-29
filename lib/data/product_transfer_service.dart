@@ -110,14 +110,18 @@ class ProductImportPlan {
   const ProductImportPlan({
     required this.products,
     required this.errors,
+    this.hasSellingPriceColumn = false,
     this.hasPurchasePriceColumn = false,
+    this.hasPackSizeColumn = false,
     this.hasVatColumn = false,
     this.hasWeightedColumn = false,
   });
 
   final List<Product> products;
   final List<String> errors;
+  final bool hasSellingPriceColumn;
   final bool hasPurchasePriceColumn;
+  final bool hasPackSizeColumn;
   final bool hasVatColumn;
   final bool hasWeightedColumn;
 }
@@ -153,6 +157,7 @@ class BackupRestoreSummary {
     required this.stockEntries,
     this.sales = 0,
     this.saleItems = 0,
+    this.expenses = 0,
   });
 
   final int products;
@@ -160,6 +165,7 @@ class BackupRestoreSummary {
   final int stockEntries;
   final int sales;
   final int saleItems;
+  final int expenses;
 }
 
 /// CSV/Excel toplu ürün aktarımı ve tam JSON yedekleme/geri yükleme servisi.
@@ -252,7 +258,9 @@ class ProductTransferService {
   }) {
     final byBarcode = <String, Product>{};
     final errors = <String>[];
+    var hasSelling = false;
     var hasPurchase = false;
+    var hasPack = false;
     var hasVat = false;
     var hasWeighted = false;
 
@@ -271,7 +279,9 @@ class ProductTransferService {
       if (!includeSizeSuffix) mapping = mapping.copyWith(sizeIdx: -1);
 
       final plan = parseSheetWithMapping(sheet, mapping);
+      if (plan.hasSellingPriceColumn) hasSelling = true;
       if (plan.hasPurchasePriceColumn) hasPurchase = true;
+      if (plan.hasPackSizeColumn) hasPack = true;
       if (plan.hasVatColumn) hasVat = true;
       if (plan.hasWeightedColumn) hasWeighted = true;
       for (final p in plan.products) {
@@ -283,7 +293,9 @@ class ProductTransferService {
     return ProductImportPlan(
       products: byBarcode.values.toList(),
       errors: errors,
+      hasSellingPriceColumn: hasSelling,
       hasPurchasePriceColumn: hasPurchase,
+      hasPackSizeColumn: hasPack,
       hasVatColumn: hasVat,
       hasWeightedColumn: hasWeighted,
     );
@@ -447,7 +459,9 @@ class ProductTransferService {
     return ProductImportPlan(
       products: byBarcode.values.toList(),
       errors: errors,
+      hasSellingPriceColumn: m.sellingPriceIdx >= 0,
       hasPurchasePriceColumn: m.purchasePriceIdx >= 0,
+      hasPackSizeColumn: m.packIdx >= 0,
       hasVatColumn: m.vatIdx >= 0,
       hasWeightedColumn: m.weightedIdx >= 0,
     );
@@ -860,12 +874,12 @@ class ProductTransferService {
         } else if (conflictMode == ImportConflictMode.skipExisting) {
           skipped++;
         } else {
-          // Mevcut ürünün stoğu korunur; ad, fiyat, koli ve (dosyada varsa) KDV/kiloluk güncellenir.
+          // Mevcut ürünün stoğu korunur; yalnızca dosyada bulunan sütunlar güncellenir.
           final updates = <String, Object?>{
             'name': p.name,
-            'selling_price_kurus': p.sellingPriceKurus,
+            if (plan.hasSellingPriceColumn) 'selling_price_kurus': p.sellingPriceKurus,
             if (plan.hasPurchasePriceColumn) 'purchase_price_kurus': p.purchasePriceKurus,
-            'pack_size': p.packSize,
+            if (plan.hasPackSizeColumn) 'pack_size': p.packSize,
             'is_active': 1,
             if (plan.hasVatColumn) 'vat_rate': p.vatRate,
             if (plan.hasWeightedColumn) 'is_weighted': p.isWeighted ? 1 : 0,
@@ -915,7 +929,8 @@ class ProductTransferService {
     return CsvCodec.encodeBytes(table);
   }
 
-  /// Tüm veritabanını (products, receipts, stock_entries, sales, sale_items) JSON olarak dışa aktarır.
+  /// Tüm veritabanını (products, receipts, stock_entries, sales, sale_items,
+  /// stock_adjustments, expenses) JSON olarak dışa aktarır.
   Future<Uint8List> exportBackupJsonBytes() async {
     final products = await _appDb.db.query('products', orderBy: 'barcode');
     final receipts = await _appDb.db.query('receipts', orderBy: 'receipt_date');
@@ -923,8 +938,9 @@ class ProductTransferService {
     final sales = await _appDb.db.query('sales', orderBy: 'sale_date');
     final saleItems = await _appDb.db.query('sale_items', orderBy: 'rowid');
     final adjustments = await _appDb.db.query('stock_adjustments', orderBy: 'created_at');
+    final expenses = await _appDb.db.query('expenses', orderBy: 'expense_date');
     final payload = {
-      'version': 3,
+      'version': 4,
       'exported_at': TrustedClock.now().toIso8601String(),
       'products': products,
       'receipts': receipts,
@@ -932,12 +948,13 @@ class ProductTransferService {
       'sales': sales,
       'sale_items': saleItems,
       'stock_adjustments': adjustments,
+      'expenses': expenses,
     };
     return Uint8List.fromList(utf8.encode(const JsonEncoder.withIndent('  ').convert(payload)));
   }
 
   /// JSON yedeğini tek transaction içinde geri yükler (mevcut tabloları değiştirir).
-  /// Hem v1 (satışsız) hem v2 (satışlı) yedek dosyalarıyla uyumludur.
+  /// Hem v1 (satışsız) hem v2/v3/v4 (satışlı, stok düzeltmeli, giderli) yedek dosyalarıyla uyumludur.
   Future<BackupRestoreSummary> restoreBackupJsonBytes(Uint8List bytes) async {
     final decoded = jsonDecode(utf8.decode(bytes));
     if (decoded is! Map<String, dynamic>) {
@@ -950,14 +967,20 @@ class ProductTransferService {
     final saleItems = (decoded['sale_items'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
     final adjustments =
         (decoded['stock_adjustments'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
+    final expenses = (decoded['expenses'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
     if (products == null || receipts == null || entries == null) {
       throw const FormatException('Yedek dosyasında beklenen tablolar eksik.');
     }
-    if (products.isEmpty && receipts.isEmpty && entries.isEmpty && sales.isEmpty) {
+    if (products.isEmpty &&
+        receipts.isEmpty &&
+        entries.isEmpty &&
+        sales.isEmpty &&
+        expenses.isEmpty) {
       throw const FormatException('Boş yedek dosyası ile mevcut veritabanı silinemez.');
     }
 
     await _appDb.db.transaction((txn) async {
+      await txn.delete('expenses');
       await txn.delete('stock_adjustments');
       await txn.delete('sale_items');
       await txn.delete('sales');
@@ -983,6 +1006,9 @@ class ProductTransferService {
       for (final a in adjustments) {
         await txn.insert('stock_adjustments', Map<String, Object?>.from(a));
       }
+      for (final ex in expenses) {
+        await txn.insert('expenses', Map<String, Object?>.from(ex));
+      }
     });
 
     return BackupRestoreSummary(
@@ -991,6 +1017,7 @@ class ProductTransferService {
       stockEntries: entries.length,
       sales: sales.length,
       saleItems: saleItems.length,
+      expenses: expenses.length,
     );
   }
 }

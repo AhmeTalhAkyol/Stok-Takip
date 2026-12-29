@@ -244,7 +244,7 @@ class _DataTransferScreenState extends State<DataTransferScreen> {
           title: const Text('Yedekten geri yüklensin mi?'),
           content: Text(
             '"${file.name}" dosyası geri yüklenecek. '
-            'Mevcut tüm ürünler, fişler, alış ve satış kayıtları bu yedekteki verilerle değiştirilir.',
+            'Mevcut tüm ürünler, fişler, alış, satış ve gider kayıtları bu yedekteki verilerle değiştirilir.',
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Vazgeç')),
@@ -259,7 +259,7 @@ class _DataTransferScreenState extends State<DataTransferScreen> {
       _showSnack(
         'Yedek yüklendi: ${summary.products} ürün, '
         '${summary.receipts} fiş, ${summary.stockEntries} alış satırı, '
-        '${summary.sales} satış.',
+        '${summary.sales} satış, ${summary.expenses} gider.',
       );
     } catch (e) {
       _showSnack('Geri yükleme başarısız: $e', isError: true);

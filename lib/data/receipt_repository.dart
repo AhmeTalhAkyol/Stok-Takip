@@ -265,7 +265,19 @@ class ReceiptRepository {
   /// Onaylanmış fiş/faturanın başlık bilgilerini (tedarikçi, tarih, no, tür, dip toplam) günceller.
   Future<void> updateReceiptHeader(Receipt updated) async {
     await _appDb.db.transaction((txn) async {
-      final count = await txn.update(
+      final existing = await txn.query(
+        'receipts',
+        columns: ['doc_type'],
+        where: 'id = ?',
+        whereArgs: [updated.id],
+      );
+      if (existing.isEmpty) {
+        throw StateError('Belge bulunamadı: ${updated.id}');
+      }
+      final wasInvoice =
+          ReceiptType.fromDb(existing.first['doc_type'] as String?) == ReceiptType.invoice;
+
+      await txn.update(
         'receipts',
         {
           'supplier_name': updated.supplierName,
@@ -278,15 +290,24 @@ class ReceiptRepository {
         where: 'id = ?',
         whereArgs: [updated.id],
       );
-      if (count != 1) {
-        throw StateError('Belge bulunamadı: ${updated.id}');
-      }
       if (!updated.isInvoice) {
         await txn.update(
           'stock_entries',
           {'vat_rate': 0, 'is_dirty': 1},
           where: 'receipt_id = ? AND vat_rate != 0',
           whereArgs: [updated.id],
+        );
+      } else if (!wasInvoice && updated.isInvoice) {
+        // Fiş -> Fatura geçişinde KDV'siz (0) satırlara ilgili ürünün varsayılan KDV oranını uygula.
+        await txn.rawUpdate(
+          '''UPDATE stock_entries
+             SET vat_rate = COALESCE(
+                   (SELECT p.vat_rate FROM products p WHERE p.barcode = stock_entries.barcode),
+                   1
+                 ),
+                 is_dirty = 1
+             WHERE receipt_id = ? AND vat_rate = 0''',
+          [updated.id],
         );
       }
     });

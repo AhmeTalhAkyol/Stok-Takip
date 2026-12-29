@@ -742,4 +742,31 @@ void main() {
     );
     expect(rows, isEmpty);
   });
+
+  test('_push eksik app_settings ve expenses tablolarinda (404/PGRST205) senkronu bozmaz',
+      () async {
+    await db.db.insert('app_state', {'key': 'admin_pin_hash', 'value': 'hash-123'});
+    await db.db.insert('app_state', {'key': 'admin_pin_hash_dirty', 'value': '1'});
+    await db.db.insert('expenses', {
+      'id': 'exp-1',
+      'expense_date': DateTime(2026, 12, 25).toIso8601String(),
+      'category': 'Kira',
+      'amount_kurus': 150000,
+      'payment_method': 'cash',
+      'is_deleted': 0,
+      'is_dirty': 1,
+    });
+
+    final mockClient = MockClient((request) async {
+      if (request.url.path.endsWith('/app_settings') || request.url.path.endsWith('/expenses')) {
+        return http.Response('{"code":"PGRST205","message":"table not found"}', 404);
+      }
+      if (request.method == 'POST') return http.Response('', 201);
+      return http.Response(jsonEncode([]), 200);
+    });
+
+    final sync = SupabaseSyncService(db, client: mockClient);
+    await sync.syncAll(const SupabaseConfig(url: 'https://demo.supabase.co', anonKey: 'anon-123'));
+    expect(sync.lastSyncError, isNull);
+  });
 }

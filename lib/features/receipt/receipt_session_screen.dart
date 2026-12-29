@@ -140,7 +140,6 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
         return;
       }
     } else if (product != null) {
-      final effectiveVatRate = draft.isInvoice ? result.vatRate : product.vatRate;
       final prevGross = last?.unitPriceKurus ??
           (product.purchasePriceKurus > 0 ? product.purchasePriceWithVatKurus : null);
       final newGross = result.unitPriceKurus;
@@ -153,7 +152,9 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
           newGross: newGross,
         );
         if (pickedSellGross != null) {
-          updatedSellingNet = Money.netFromGross(pickedSellGross, effectiveVatRate);
+          // Ürün kartındaki vatRate taslak aşamasında değişmediği için net satış fiyatı
+          // her zaman product.vatRate üzerinden hesaplanmalıdır.
+          updatedSellingNet = Money.netFromGross(pickedSellGross, product.vatRate);
           if (mounted) {
             messenger.showSnackBar(
               SnackBar(

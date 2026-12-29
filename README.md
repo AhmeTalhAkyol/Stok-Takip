@@ -24,7 +24,7 @@ Perakende işletmeler, aktarlar ve marketler için geliştirilmiş **çevrim dı
   - **SKT (Son Kullanma Tarihi) takibi**, yaklaşan/geçmiş SKT uyarıları, düşen/biten stok filtresi ve **Stok Düzeltme Geçmişi** (sayım/fire).
 - **Evrensel Excel / CSV İçe Aktarma & Tam JSON Yedekleme**
   - Çok sayfalı, çok satırlı başlıklı ve tekrar eden ara başlıklı marka/tedarikçi `.xlsx` ve `.csv` fiyat listelerini otomatik tanır.
-  - Etkileşimli **Sütun Eşleştirme & Önizleme** ekranı, KDV dahil/hariç otomatik dönüştürme, Türkçe Excel uyumlu UTF-8 BOM CSV dışa aktarma ve tam veritabanı JSON yedekleme/geri yükleme.
+  - Etkileşimli **Sütun Eşleştirme & Önizleme** ekranı, KDV dahil/hariç otomatik dönüştürme, Türkçe Excel uyumlu UTF-8 BOM CSV dışa aktarma ve tam veritabanı (ürünler, fiş/fatura, satışlar ve giderler dahil) JSON yedekleme/geri yükleme.
 - **Çoklu Cihaz Uyumlu Supabase Senkronizasyonu**
   - Çakışmasız trigger tabanlı stok modeli (`stock_entries`, `sale_items`, `stock_adjustments` üzerinden atomik artırım/azaltım) ve kirli kayıt (`is_dirty`) çakışma koruması.
   - `Range` başlığıyla 1000+ satır sayfalama ve 500'lü paket gönderimi, otomatik arka plan eşitleme, buluttan silinen ürünlerin diğer cihazlardan otomatik temizlenmesi, çakışmasız barkod değişikliği senkronu ve API üzerinden silme/truncate koruması.
@@ -82,5 +82,5 @@ lib/
     └── data_transfer/   # Excel/CSV sütun eşleştirme, JSON yedekleme, Supabase senkronizasyonu
 supabase/
 └── schema.sql   # PostgreSQL tabloları, stok/iptal trigger'ları ve silme koruması
-test/            # Birim ve widget testleri (99 test)
+test/            # Birim ve widget testleri (104 test)
 ```

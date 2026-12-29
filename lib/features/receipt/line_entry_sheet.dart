@@ -129,14 +129,21 @@ class _LineEntrySheetState extends State<LineEntrySheet> {
         withUnit: false,
       );
     }
-    // Fiyatı taslaktaki satırdan, son alıştan veya ürünün kayıtlı KDV hariç alış fiyatından doldur.
+    // Fiyatı taslaktaki satırdan, son alıştan veya ürünün kayıtlı alış fiyatından doldur.
     final grossPrev = widget.existingLine?.unitPriceKurus ?? widget.lastPurchase?.unitPriceKurus;
     if (grossPrev != null) {
       _vatMode = VatInputMode.included;
       _price.text = Money.format(grossPrev);
     } else if (widget.product != null && widget.product!.purchasePriceKurus > 0) {
-      _vatMode = VatInputMode.excluded;
-      _price.text = Money.format(widget.product!.purchasePriceKurus);
+      if (widget.includeVat) {
+        _vatMode = VatInputMode.excluded;
+        _price.text = Money.format(widget.product!.purchasePriceKurus);
+      } else {
+        // Fiş (KDV'siz) modunda _vatRate = 0 olduğu için KDV dahil fiyat doldurulmalı;
+        // aksi halde onay aşamasında ürün KDV'si ikinci kez düşülür.
+        _vatMode = VatInputMode.included;
+        _price.text = Money.format(widget.product!.purchasePriceWithVatKurus);
+      }
     }
     _qty.addListener(_refresh);
     _price.addListener(_refresh);

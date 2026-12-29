@@ -701,7 +701,11 @@ class SupabaseSyncService extends ChangeNotifier {
         body: jsonEncode(batch),
       );
       if (resp.statusCode < 200 || resp.statusCode >= 300) {
-        throw StateError('$table gönderilemedi (${resp.statusCode}): ${resp.body}');
+        throw _SupabaseHttpException(
+          resp.statusCode,
+          resp.body,
+          prefix: '$table gönderilemedi',
+        );
       }
     }
   }
@@ -1177,10 +1181,15 @@ class SupabaseSyncService extends ChangeNotifier {
 }
 
 class _SupabaseHttpException implements Exception {
-  const _SupabaseHttpException(this.statusCode, this.body);
+  const _SupabaseHttpException(
+    this.statusCode,
+    this.body, {
+    this.prefix = 'Veri çekilemedi',
+  });
   final int statusCode;
   final String body;
+  final String prefix;
 
   @override
-  String toString() => 'Veri çekilemedi ($statusCode): $body';
+  String toString() => '$prefix ($statusCode): $body';
 }

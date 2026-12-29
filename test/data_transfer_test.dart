@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:stok_takip/core/csv_codec.dart';
 import 'package:stok_takip/data/app_database.dart';
+import 'package:stok_takip/data/expense_repository.dart';
 import 'package:stok_takip/data/product_repository.dart';
 import 'package:stok_takip/data/product_transfer_service.dart';
 import 'package:stok_takip/data/receipt_repository.dart';
@@ -351,5 +352,62 @@ void main() {
     expect(kollagen.name, 'DESTEK KOLLAGEN KREM 50 ml');
     expect(kollagen.purchasePriceKurus, 20000); // 240 TL KDV dahil -> 200 TL KDV hariç
     expect(kollagen.vatRate, 20);
+  });
+
+  test('updateExisting modunda dosyada olmayan satis fiyati ve koli bilgisi sifirlanmaz', () async {
+    await products.insert(const Product(
+      barcode: '001',
+      name: 'Eski Ad',
+      sellingPriceKurus: 15000,
+      purchasePriceKurus: 8000,
+      packSize: 12,
+      vatRate: 20,
+    ));
+
+    // Sadece barkod, ad ve alis fiyati iceren liste (satis fiyati ve koli sutunu yok)
+    const csv = 'barkod;urun_adi;alis_fiyati\r\n001;Yeni Ad;90,00\r\n';
+    final plan = transfer.parseCsvBytes(Uint8List.fromList(utf8.encode(csv)));
+    expect(plan.hasSellingPriceColumn, false);
+    expect(plan.hasPackSizeColumn, false);
+    expect(plan.hasPurchasePriceColumn, true);
+
+    await transfer.applyImport(plan, conflictMode: ImportConflictMode.updateExisting);
+    final updated = (await products.getByBarcode('001'))!;
+    expect(updated.name, 'Yeni Ad');
+    expect(updated.purchasePriceKurus, 9000);
+    expect(updated.sellingPriceKurus, 15000); // sifirlanmamali
+    expect(updated.packSize, 12); // null olmamali
+    expect(updated.vatRate, 20);
+  });
+
+  test('tam JSON yedekleme/geri yukleme gider (expenses) kayitlarini da korur', () async {
+    final expenseRepo = ExpenseRepository(db);
+    await expenseRepo.insert(Expense(
+      id: 'exp-1',
+      expenseDate: DateTime(2026, 12, 20),
+      category: 'Kira',
+      amountKurus: 2500000,
+      paymentMethod: PaymentMethod.card,
+      note: 'Aralık kirası',
+    ));
+
+    final backupBytes = await transfer.exportBackupJsonBytes();
+
+    // Mevcut gideri değiştirip ekstra gider ekle, sonra yedekten dön
+    await expenseRepo.insert(Expense(
+      id: 'exp-extra',
+      expenseDate: DateTime(2026, 12, 21),
+      category: 'Elektrik',
+      amountKurus: 300000,
+    ));
+    final summary = await transfer.restoreBackupJsonBytes(backupBytes);
+    expect(summary.expenses, 1);
+
+    final restored = await expenseRepo.listExpenses();
+    expect(restored.length, 1);
+    expect(restored.first.id, 'exp-1');
+    expect(restored.first.category, 'Kira');
+    expect(restored.first.amountKurus, 2500000);
+    expect(restored.first.note, 'Aralık kirası');
   });
 }
