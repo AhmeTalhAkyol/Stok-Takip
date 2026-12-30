@@ -97,10 +97,9 @@ class SupabaseAuthException implements Exception {
 class SupabaseAuthService extends ChangeNotifier {
   SupabaseAuthService(
     this._appDb, {
-    RoleController? roleController,
+    this._roleController,
     http.Client? client,
-  })  : _roleController = roleController,
-        _client = client ?? http.Client();
+  }) : _client = client ?? http.Client();
 
   static const String _sessionKey = 'supabase_auth_session';
   static const String _emailDomain = 'stoktakip.local';

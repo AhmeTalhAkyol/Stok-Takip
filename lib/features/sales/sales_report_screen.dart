@@ -768,7 +768,9 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
                                 _row('Kredi Kartı', Money.format(s.cardTotalKurus, withSymbol: true)),
                                 const Divider(height: 20),
                                 _row(
-                                  'KDV hariç liste toplamı',
+                                  s.cashTotalKurus > 0
+                                      ? 'Kart KDV hariç liste toplamı'
+                                      : 'KDV hariç liste toplamı',
                                   Money.format(s.netSubtotalKurus, withSymbol: true),
                                 ),
                                 _row(

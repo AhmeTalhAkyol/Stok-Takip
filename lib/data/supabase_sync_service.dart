@@ -100,9 +100,8 @@ class SupabaseSyncService extends ChangeNotifier {
   SupabaseSyncService(
     this._appDb, {
     http.Client? client,
-    SupabaseAuthService? authService,
-  })  : _client = client ?? http.Client(),
-        _authService = authService;
+    this._authService,
+  }) : _client = client ?? http.Client();
 
   final AppDatabase _appDb;
   final http.Client _client;

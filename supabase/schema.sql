@@ -342,12 +342,6 @@ create trigger trg_stock_adjustments_delta
 after insert or update or delete on public.stock_adjustments
 for each row execute function public.apply_stock_adjustment_delta();
 
-create table if not exists public.app_settings (
-  key text primary key,
-  value text not null,
-  updated_at timestamptz not null default now()
-);
-
 create table if not exists public.expenses (
   id uuid primary key,
   expense_date timestamptz not null,
@@ -466,7 +460,6 @@ revoke delete, truncate on
   public.sales,
   public.sale_items,
   public.stock_adjustments,
-  public.app_settings,
   public.expenses
 from anon, authenticated;
 revoke insert, delete, truncate on public.user_roles from anon, authenticated;
@@ -479,7 +472,6 @@ alter table public.stock_entries enable row level security;
 alter table public.sales enable row level security;
 alter table public.sale_items enable row level security;
 alter table public.stock_adjustments enable row level security;
-alter table public.app_settings enable row level security;
 alter table public.expenses enable row level security;
 
 -- user_roles: owner adminlere hiç görünmez; admin/owner diğer kullanıcılara rol verebilir
@@ -595,18 +587,6 @@ create policy "expenses_insert" on public.expenses
   for insert to authenticated with check ((select private.current_user_role()) in ('owner', 'admin'));
 drop policy if exists "expenses_update" on public.expenses;
 create policy "expenses_update" on public.expenses
-  for update to authenticated
-  using ((select private.current_user_role()) in ('owner', 'admin'))
-  with check ((select private.current_user_role()) in ('owner', 'admin'));
-
-drop policy if exists "app_settings_select" on public.app_settings;
-create policy "app_settings_select" on public.app_settings
-  for select to authenticated using ((select private.current_user_role()) in ('owner', 'admin'));
-drop policy if exists "app_settings_insert" on public.app_settings;
-create policy "app_settings_insert" on public.app_settings
-  for insert to authenticated with check ((select private.current_user_role()) in ('owner', 'admin'));
-drop policy if exists "app_settings_update" on public.app_settings;
-create policy "app_settings_update" on public.app_settings
   for update to authenticated
   using ((select private.current_user_role()) in ('owner', 'admin'))
   with check ((select private.current_user_role()) in ('owner', 'admin'));

@@ -979,6 +979,7 @@ class ProductTransferService {
       throw const FormatException('Boş yedek dosyası ile mevcut veritabanı silinemez.');
     }
 
+    final nowUtcIso = TrustedClock.now().toUtc().toIso8601String();
     await _appDb.db.transaction((txn) async {
       await txn.delete('expenses');
       await txn.delete('stock_adjustments');
@@ -988,26 +989,41 @@ class ProductTransferService {
       await txn.delete('receipts');
       await txn.delete('products');
 
+      // Geri yüklenen kayıtları is_dirty = 1 işaretle ki sonraki bulut senkronizasyonu
+      // geri yüklenen verileri buluttaki eski kayıtlarla ezmesin.
       for (final p in products) {
-        await txn.insert('products', Map<String, Object?>.from(p));
+        final row = Map<String, Object?>.from(p);
+        row['updated_at'] ??= nowUtcIso;
+        row['is_dirty'] = 1;
+        await txn.insert('products', row);
       }
       for (final r in receipts) {
-        await txn.insert('receipts', Map<String, Object?>.from(r));
+        final row = Map<String, Object?>.from(r);
+        row['is_dirty'] = 1;
+        await txn.insert('receipts', row);
       }
       for (final e in entries) {
-        await txn.insert('stock_entries', Map<String, Object?>.from(e));
+        final row = Map<String, Object?>.from(e);
+        row['is_dirty'] = 1;
+        await txn.insert('stock_entries', row);
       }
       for (final s in sales) {
-        await txn.insert('sales', Map<String, Object?>.from(s));
+        final row = Map<String, Object?>.from(s);
+        row['is_dirty'] = 1;
+        await txn.insert('sales', row);
       }
       for (final si in saleItems) {
-        await txn.insert('sale_items', Map<String, Object?>.from(si));
+        final row = Map<String, Object?>.from(si);
+        row['is_dirty'] = 1;
+        await txn.insert('sale_items', row);
       }
       for (final a in adjustments) {
         await txn.insert('stock_adjustments', Map<String, Object?>.from(a));
       }
       for (final ex in expenses) {
-        await txn.insert('expenses', Map<String, Object?>.from(ex));
+        final row = Map<String, Object?>.from(ex);
+        row['is_dirty'] = 1;
+        await txn.insert('expenses', row);
       }
     });
 

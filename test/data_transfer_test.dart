@@ -409,5 +409,9 @@ void main() {
     expect(restored.first.category, 'Kira');
     expect(restored.first.amountKurus, 2500000);
     expect(restored.first.note, 'Aralık kirası');
+
+    // Geri yüklenen kayıtlar sonraki bulut senkronunda ezilmemek için is_dirty = 1 olmalı
+    final expRows = await db.db.query('expenses', columns: ['is_dirty']);
+    expect(expRows.single['is_dirty'], 1);
   });
 }

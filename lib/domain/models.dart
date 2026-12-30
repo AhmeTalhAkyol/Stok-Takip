@@ -10,7 +10,7 @@ class Product {
   final int purchasePriceKurus; // KDV HARİÇ alış fiyatı (adet: ₺/adet, tartılı: ₺/kg)
   final int currentStock; // adet ürün: adet, tartılı ürün: gram
   final int? packSize;
-  final int vatRate; // KDV yüzdesi: 0, 1 (varsayılan), 20
+  final int vatRate; // KDV yüzdesi: 0, 1 (varsayılan), 10, 20
   final bool isWeighted;
   final bool isActive;
 
