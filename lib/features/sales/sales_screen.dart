@@ -483,11 +483,12 @@ class _SalesScreenState extends State<SalesScreen> {
                     onPressed: _holdCurrentCart,
                   ),
           ),
-          IconButton(
-            tooltip: 'Fener',
-            icon: const Icon(Icons.flashlight_on_outlined),
-            onPressed: () => _scanner.safeToggleTorch(),
-          ),
+          if (isCameraScannerSupported)
+            IconButton(
+              tooltip: 'Fener',
+              icon: const Icon(Icons.flashlight_on_outlined),
+              onPressed: () => _scanner.safeToggleTorch(),
+            ),
           IconButton(
             tooltip: 'Satış & Gün Sonu Raporu',
             icon: const Icon(Icons.bar_chart),

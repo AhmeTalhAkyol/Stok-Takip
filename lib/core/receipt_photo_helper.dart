@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
@@ -7,24 +8,79 @@ import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+/// Görsel baytlarının başlığından (magic bytes) dosya uzantısı ve MIME türünü tespit eder.
+({String extension, String mimeType}) detectImageFormat(Uint8List bytes) {
+  if (bytes.length >= 8 &&
+      bytes[0] == 0x89 &&
+      bytes[1] == 0x50 &&
+      bytes[2] == 0x4E &&
+      bytes[3] == 0x47) {
+    return (extension: 'png', mimeType: 'image/png');
+  }
+  if (bytes.length >= 12 &&
+      bytes[0] == 0x52 &&
+      bytes[1] == 0x49 &&
+      bytes[2] == 0x46 &&
+      bytes[3] == 0x46 &&
+      bytes[8] == 0x57 &&
+      bytes[9] == 0x45 &&
+      bytes[10] == 0x42 &&
+      bytes[11] == 0x50) {
+    return (extension: 'webp', mimeType: 'image/webp');
+  }
+  return (extension: 'jpg', mimeType: 'image/jpeg');
+}
+
 /// Fiş/fatura fotoğrafı çekme/seçme, kalıcı uygulama klasörüne kaydetme ve
 /// tam ekran yakınlaştırmalı görüntüleme yardımcıları.
 class ReceiptPhotoHelper {
   ReceiptPhotoHelper._();
 
   static final _picker = ImagePicker();
+  static const int _desktopMaxWidth = 1600;
+  static const int _desktopResizeThresholdBytes = 2 * 1024 * 1024;
 
-  /// Kullanıcıya Kamera veya Galeri seçtirir; seçilen fotoğrafı uygulama belgeleri
-  /// klasörüne sıkıştırılmış JPEG olarak kaydeder ve yerel dosya yolunu döndürür.
+  static bool get _isDesktop =>
+      !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+
+  /// Masaüstünde büyük görselleri (2 MB üzeri) en fazla 1600 px genişliğe küçültür.
+  static Future<Uint8List> _normalizeDesktopImageBytes(Uint8List rawBytes) async {
+    if (rawBytes.length <= _desktopResizeThresholdBytes) return rawBytes;
+    ui.Codec? codec;
+    ui.Image? image;
+    try {
+      codec = await ui.instantiateImageCodec(
+        rawBytes,
+        targetWidth: _desktopMaxWidth,
+      );
+      final frame = await codec.getNextFrame();
+      image = frame.image;
+      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (byteData != null) {
+        final resized = byteData.buffer.asUint8List();
+        if (resized.length < rawBytes.length) return resized;
+      }
+    } catch (_) {
+      // Yeniden boyutlandırma başarısızsa özgün baytları koru.
+    } finally {
+      image?.dispose();
+      codec?.dispose();
+    }
+    return rawBytes;
+  }
+
+  /// Kullanıcıya Kamera veya Galeri seçtirir; seçilen fotoğrafı uygulama klasörüne
+  /// kaydeder ve yerel dosya yolunu döndürür.
   static Future<String?> pickAndSave(BuildContext context, String receiptId) async {
     Uint8List? bytes;
-    if (!kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+    if (_isDesktop) {
       final f = await FilePicker.pickFile(
         dialogTitle: 'Belge fotoğrafı seçin',
-        type: FileType.image,
+        type: FileType.custom,
+        allowedExtensions: const ['jpg', 'jpeg', 'png', 'webp'],
       );
       if (f == null || f.path == null) return null;
-      bytes = await File(f.path!).readAsBytes();
+      bytes = await _normalizeDesktopImageBytes(await File(f.path!).readAsBytes());
     } else {
       final source = await showModalBottomSheet<ImageSource>(
         context: context,
@@ -58,12 +114,16 @@ class ReceiptPhotoHelper {
       bytes = await picked.readAsBytes();
     }
 
-    final docsDir = await getApplicationDocumentsDirectory();
-    final photosDir = Directory(p.join(docsDir.path, 'receipt_photos'));
+    // Masaüstünde veritabanı ile aynı uygulama destek klasörünü kullan (Belgelerim klasörünü kirletme).
+    final baseDir = _isDesktop
+        ? await getApplicationSupportDirectory()
+        : await getApplicationDocumentsDirectory();
+    final photosDir = Directory(p.join(baseDir.path, 'receipt_photos'));
     if (!await photosDir.exists()) {
       await photosDir.create(recursive: true);
     }
-    final destPath = p.join(photosDir.path, '$receiptId.jpg');
+    final format = detectImageFormat(bytes);
+    final destPath = p.join(photosDir.path, '$receiptId.${format.extension}');
     final file = File(destPath);
     await file.writeAsBytes(bytes, flush: true);
     await FileImage(file).evict();

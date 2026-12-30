@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -623,12 +626,26 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
                     child: FilledButton.icon(
                       onPressed: () async {
                         Navigator.pop(ctx);
-                        await SharePlus.instance.share(
-                          ShareParams(text: text, subject: 'Stok Takip — $title'),
-                        );
+                        try {
+                          await SharePlus.instance.share(
+                            ShareParams(text: text, subject: 'Stok Takip — $title'),
+                          );
+                        } catch (_) {
+                          messenger.showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Paylaşım penceresi açılamadı. Metni Kopyala butonuyla paylaşabilirsiniz.',
+                              ),
+                            ),
+                          );
+                        }
                       },
                       icon: const Icon(Icons.share),
-                      label: const Text('Paylaş (WhatsApp vb.)'),
+                      label: Text(
+                        !kIsWeb && Platform.isWindows
+                            ? 'Paylaş'
+                            : 'Paylaş (WhatsApp vb.)',
+                      ),
                     ),
                   ),
                 ],

@@ -1,7 +1,10 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:stok_takip/core/receipt_photo_helper.dart';
 import 'package:stok_takip/data/app_database.dart';
 import 'package:stok_takip/data/product_repository.dart';
 import 'package:stok_takip/data/receipt_repository.dart';
@@ -150,5 +153,21 @@ void main() {
     expect(find.text('+17,00 ₺'), findsOneWidget);
     expect(find.textContaining('Tedarikçi A'), findsOneWidget);
     expect(find.textContaining('Tedarikçi B'), findsOneWidget);
+  });
+
+  test('detectImageFormat PNG, WebP ve JPEG başlıklarını doğru ayırt eder', () {
+    final png = detectImageFormat(Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]));
+    expect(png.extension, 'png');
+    expect(png.mimeType, 'image/png');
+
+    final webp = detectImageFormat(Uint8List.fromList([
+      0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50,
+    ]));
+    expect(webp.extension, 'webp');
+    expect(webp.mimeType, 'image/webp');
+
+    final jpg = detectImageFormat(Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0]));
+    expect(jpg.extension, 'jpg');
+    expect(jpg.mimeType, 'image/jpeg');
   });
 }

@@ -58,6 +58,11 @@ class UpdateChecker {
   static const String repoName = 'Stok-Takip-Releases';
   static const String _dismissedKey = 'dismissed_update_tag';
 
+  /// Bulunan son kullanılabilir güncellemeyi uygulama genelinde paylaşır
+  /// (ana ekranda tek tıkla güncelleme butonu gösterebilmek için).
+  static final ValueNotifier<UpdateCheckResult?> availableUpdate =
+      ValueNotifier<UpdateCheckResult?>(null);
+
   static Uri get _releasesUri => Uri.parse(
         'https://api.github.com/repos/$repoOwner/$repoName/releases?per_page=10',
       );
@@ -115,8 +120,11 @@ class UpdateChecker {
           if (url.isEmpty) continue;
           if (name.endsWith('.apk') && downloadUrl == releaseUrl) {
             downloadUrl = url;
-          } else if ((name.endsWith('.zip') || name.endsWith('.exe')) &&
-              windowsDownloadUrl == null) {
+          } else if (name.endsWith('.zip') &&
+              (windowsDownloadUrl == null ||
+                  !windowsDownloadUrl.toLowerCase().endsWith('.zip'))) {
+            windowsDownloadUrl = url;
+          } else if (name.endsWith('.exe') && windowsDownloadUrl == null) {
             windowsDownloadUrl = url;
           }
         }
@@ -177,16 +185,19 @@ class UpdateChecker {
 
       final latest = parseLatestFromReleasesJson(resp.body, currentVersion);
       if (latest == null) {
+        availableUpdate.value = null;
         return UpdateCheckResult(
           status: UpdateCheckStatus.upToDate,
           currentVersion: currentVersion,
         );
       }
-      return UpdateCheckResult(
+      final result = UpdateCheckResult(
         status: UpdateCheckStatus.available,
         currentVersion: currentVersion,
         update: latest,
       );
+      availableUpdate.value = result;
+      return result;
     } catch (e) {
       return UpdateCheckResult(
         status: UpdateCheckStatus.failed,
@@ -321,63 +332,176 @@ class UpdateChecker {
         isCancelled: isCancelled,
       );
 
+  /// Windows PowerShell 5.1 çalıştırılabilir dosyasının tam yolunu döndürür.
+  static String _resolvePowerShellExecutable() {
+    final sysRoot = Platform.environment['SystemRoot'] ?? r'C:\Windows';
+    final fullPath = p.join(
+      sysRoot,
+      'System32',
+      'WindowsPowerShell',
+      'v1.0',
+      'powershell.exe',
+    );
+    return File(fullPath).existsSync() ? fullPath : 'powershell.exe';
+  }
+
+  /// Windows güncelleme PowerShell scriptini oluşturur (test edilebilir).
+  @visibleForTesting
+  static String buildWindowsUpdateScript({
+    required int parentPid,
+    required String zipPath,
+    required String extractDir,
+    required String appDir,
+    required String exePath,
+    required String logPath,
+  }) {
+    String psEscape(String s) => s.replaceAll("'", "''");
+    return '''
+\$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+\$parentPid = $parentPid
+\$zipPath = '${psEscape(zipPath)}'
+\$extractDir = '${psEscape(extractDir)}'
+\$appDir = '${psEscape(appDir)}'
+\$exePath = '${psEscape(exePath)}'
+\$logPath = '${psEscape(logPath)}'
+
+try {
+  try {
+    Wait-Process -Id \$parentPid -Timeout 15 -ErrorAction SilentlyContinue
+  } catch {}
+  Start-Sleep -Milliseconds 600
+  if ([System.IO.Directory]::Exists(\$extractDir)) {
+    [System.IO.Directory]::Delete(\$extractDir, \$true)
+  }
+  [System.IO.Compression.ZipFile]::ExtractToDirectory(\$zipPath, \$extractDir)
+  \$sourceRoot = \$extractDir
+  \$topFiles = [System.IO.Directory]::GetFiles(\$extractDir)
+  \$topDirs = [System.IO.Directory]::GetDirectories(\$extractDir)
+  if (\$topFiles.Length -eq 0 -and \$topDirs.Length -eq 1) {
+    \$sourceRoot = \$topDirs[0]
+  }
+  \$files = [System.IO.Directory]::GetFiles(\$sourceRoot, '*', [System.IO.SearchOption]::AllDirectories)
+  for (\$attempt = 1; \$attempt -le 20; \$attempt++) {
+    try {
+      foreach (\$src in \$files) {
+        \$rel = \$src.Substring(\$sourceRoot.Length).TrimStart('\\', '/')
+        \$dst = [System.IO.Path]::Combine(\$appDir, \$rel)
+        \$dstParent = [System.IO.Path]::GetDirectoryName(\$dst)
+        if (-not [System.IO.Directory]::Exists(\$dstParent)) {
+          [System.IO.Directory]::CreateDirectory(\$dstParent) | Out-Null
+        }
+        [System.IO.File]::Copy(\$src, \$dst, \$true)
+      }
+      break
+    } catch {
+      if (\$attempt -eq 20) { throw }
+      Start-Sleep -Milliseconds 500
+    }
+  }
+  try { [System.IO.Directory]::Delete(\$extractDir, \$true) } catch {}
+  try { [System.IO.File]::Delete(\$zipPath) } catch {}
+} catch {
+  \$msg = \$_.Exception.Message
+  try {
+    [System.IO.File]::WriteAllText(\$logPath, (\$_.ToString()), [System.Text.Encoding]::UTF8)
+  } catch {}
+  try {
+    \$wshell = New-Object -ComObject WScript.Shell
+    \$wshell.Popup("Stok Takip güncellemesi tamamlanamadı:`n\$msg", 0, "Stok Takip Güncelleme Hatası", 16) | Out-Null
+  } catch {}
+}
+
+if ([System.IO.File]::Exists(\$exePath)) {
+  \$psi = New-Object System.Diagnostics.ProcessStartInfo
+  \$psi.FileName = \$exePath
+  \$psi.WorkingDirectory = \$appDir
+  \$psi.UseShellExecute = \$true
+  [System.Diagnostics.Process]::Start(\$psi) | Out-Null
+}
+''';
+  }
+
   /// Windows'ta indirilen `.zip` paketini arka planda uygulama klasörünün üzerine
   /// açıp `stok_takip.exe`'yi otomatik yeniden başlatan güncelleyici scripti çalıştırır.
-  static Future<void> applyWindowsZipUpdateAndRestart(File zipFile) async {
+  /// Hedef klasör salt okunursa (ör. Program Files) otomatik UAC yönetici izni ister.
+  static Future<void> applyWindowsZipUpdateAndRestart(
+    File zipFile, {
+    AppDatabase? appDb,
+  }) async {
     final exePath = Platform.resolvedExecutable;
     final appDir = p.dirname(exePath);
 
-    // Hedef klasörde yazma izni olduğunu doğrula (ör. salt okunur Program Files uyarısı).
+    var needsElevation = false;
     final probe = File(p.join(appDir, '.stok_takip_update_probe'));
     try {
       await probe.writeAsString('ok', flush: true);
       await probe.delete();
     } catch (_) {
-      throw StateError(
-        'Uygulama klasörüne yazma izni yok ($appDir). '
-        'Lütfen güncellemeyi tarayıcıdan indirip elle çıkarın.',
-      );
+      needsElevation = true;
     }
 
     final tempDir = await getTemporaryDirectory();
     final stamp = DateTime.now().millisecondsSinceEpoch;
     final extractDir = p.join(tempDir.path, 'stok_takip_extract_$stamp');
     final scriptPath = p.join(tempDir.path, 'stok_takip_update_$stamp.ps1');
+    final logPath = p.join(tempDir.path, 'stok_takip_update_error.log');
 
-    String psEscape(String s) => s.replaceAll("'", "''");
-    final script = '''
-\$ErrorActionPreference = 'Stop'
-\$parentPid = $pid
-\$zipPath = '${psEscape(zipFile.path)}'
-\$extractDir = '${psEscape(extractDir)}'
-\$appDir = '${psEscape(appDir)}'
-\$exePath = '${psEscape(exePath)}'
-try {
-  Wait-Process -Id \$parentPid -Timeout 15 -ErrorAction SilentlyContinue
-} catch {}
-Start-Sleep -Milliseconds 600
-if (Test-Path \$extractDir) { Remove-Item \$extractDir -Recurse -Force }
-Expand-Archive -Path \$zipPath -DestinationPath \$extractDir -Force
-Copy-Item -Path (Join-Path \$extractDir '*') -Destination \$appDir -Recurse -Force
-Remove-Item \$extractDir -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item \$zipPath -Force -ErrorAction SilentlyContinue
-Start-Process -FilePath \$exePath -WorkingDirectory \$appDir
-''';
-
-    await File(scriptPath).writeAsString(script, flush: true);
-    await Process.start(
-      'powershell',
-      [
-        '-NoProfile',
-        '-WindowStyle',
-        'Hidden',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-File',
-        scriptPath,
-      ],
-      mode: ProcessStartMode.detached,
+    final script = buildWindowsUpdateScript(
+      parentPid: pid,
+      zipPath: zipFile.path,
+      extractDir: extractDir,
+      appDir: appDir,
+      exePath: exePath,
+      logPath: logPath,
     );
+
+    // Windows PowerShell 5.1 Türkçe/Unicode klasör yollarını doğru okuyabilsin
+    // diye scripti UTF-8 BOM ile yazıyoruz.
+    final bomBytes = <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(script)];
+    await File(scriptPath).writeAsBytes(bomBytes, flush: true);
+
+    final psExe = _resolvePowerShellExecutable();
+    if (needsElevation) {
+      String psEscape(String s) => s.replaceAll("'", "''");
+      final quotedScriptPath = '"${psEscape(scriptPath)}"';
+      final argList =
+          "'-NoProfile','-WindowStyle','Hidden','-ExecutionPolicy','Bypass','-File','$quotedScriptPath'";
+      final result = await Process.run(
+        psExe,
+        [
+          '-NoProfile',
+          '-WindowStyle',
+          'Hidden',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-Command',
+          "Start-Process -FilePath '${psEscape(psExe)}' -ArgumentList @($argList) -Verb RunAs -WindowStyle Hidden",
+        ],
+      );
+      if (result.exitCode != 0) {
+        throw StateError(
+          'Yönetici izni verilmediği için güncelleme başlatılamadı.',
+        );
+      }
+    } else {
+      await Process.start(
+        psExe,
+        [
+          '-NoProfile',
+          '-WindowStyle',
+          'Hidden',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-File',
+          scriptPath,
+        ],
+        mode: ProcessStartMode.detached,
+      );
+    }
+    try {
+      await appDb?.close();
+    } catch (_) {}
     exit(0);
   }
 }
@@ -390,7 +514,6 @@ Future<void> showUpdateDialog(
   required AppDatabase appDb,
   bool allowSkip = true,
 }) async {
-  final messenger = ScaffoldMessenger.of(context);
   final action = await showDialog<String>(
     context: context,
     builder: (ctx) {
@@ -447,31 +570,43 @@ Future<void> showUpdateDialog(
 
   if (action == 'skip') {
     await UpdateChecker.setDismissedTag(appDb, info.tagName);
+    UpdateChecker.availableUpdate.value = null;
   } else if (action == 'download' && context.mounted) {
-    final isAndroidApk = !kIsWeb &&
-        Platform.isAndroid &&
-        info.downloadUrl.toLowerCase().endsWith('.apk');
-    final isWindowsZip = !kIsWeb &&
-        Platform.isWindows &&
-        (info.windowsDownloadUrl?.toLowerCase().endsWith('.zip') ?? false);
-    if (isAndroidApk || isWindowsZip) {
-      await _showInAppDownloadDialog(
-        context,
-        info,
-        isWindowsZip: isWindowsZip,
-      );
-    } else {
-      final targetUrl = (!kIsWeb && Platform.isWindows)
-          ? (info.windowsDownloadUrl ?? info.releaseUrl)
-          : info.downloadUrl;
-      final uri = Uri.tryParse(targetUrl);
-      if (uri != null) {
-        final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
-        if (!launched) {
-          messenger.showSnackBar(
-            const SnackBar(content: Text('İndirme bağlantısı açılamadı.')),
-          );
-        }
+    await startAppUpdate(context, info: info, appDb: appDb);
+  }
+}
+
+/// Tek tuşla güncelleme indirme ve kurulum akışını başlatır (Android `.apk` / Windows `.zip`).
+Future<void> startAppUpdate(
+  BuildContext context, {
+  required UpdateInfo info,
+  required AppDatabase appDb,
+}) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final isAndroidApk = !kIsWeb &&
+      Platform.isAndroid &&
+      info.downloadUrl.toLowerCase().endsWith('.apk');
+  final isWindowsZip = !kIsWeb &&
+      Platform.isWindows &&
+      (info.windowsDownloadUrl?.toLowerCase().endsWith('.zip') ?? false);
+  if (isAndroidApk || isWindowsZip) {
+    await _showInAppDownloadDialog(
+      context,
+      info,
+      isWindowsZip: isWindowsZip,
+      appDb: appDb,
+    );
+  } else {
+    final targetUrl = (!kIsWeb && Platform.isWindows)
+        ? (info.windowsDownloadUrl ?? info.releaseUrl)
+        : info.downloadUrl;
+    final uri = Uri.tryParse(targetUrl);
+    if (uri != null) {
+      final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!launched) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('İndirme bağlantısı açılamadı.')),
+        );
       }
     }
   }
@@ -481,6 +616,7 @@ Future<void> _showInAppDownloadDialog(
   BuildContext context,
   UpdateInfo info, {
   required bool isWindowsZip,
+  AppDatabase? appDb,
 }) async {
   var cancelled = false;
   var started = false;
@@ -517,7 +653,10 @@ Future<void> _showInAppDownloadDialog(
               if (file == null) return;
               if (isWindowsZip) {
                 setDialogState(() => applying = true);
-                await UpdateChecker.applyWindowsZipUpdateAndRestart(file);
+                await UpdateChecker.applyWindowsZipUpdateAndRestart(
+                  file,
+                  appDb: appDb,
+                );
               } else {
                 Navigator.pop(ctx);
                 final openRes = await OpenFilex.open(

@@ -376,11 +376,12 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
             ),
           ),
           actions: [
-            IconButton(
-              tooltip: 'Fener',
-              icon: const Icon(Icons.flashlight_on_outlined),
-              onPressed: () => _scanner.safeToggleTorch(),
-            ),
+            if (isCameraScannerSupported)
+              IconButton(
+                tooltip: 'Fener',
+                icon: const Icon(Icons.flashlight_on_outlined),
+                onPressed: () => _scanner.safeToggleTorch(),
+              ),
           ],
         ),
         body: wide

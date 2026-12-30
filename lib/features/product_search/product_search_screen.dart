@@ -279,6 +279,44 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
       appBar: AppBar(
         title: Text(isAdmin ? 'Ürün Arama (Admin)' : 'Ürün Arama'),
         actions: [
+          ValueListenableBuilder<UpdateCheckResult?>(
+            valueListenable: UpdateChecker.availableUpdate,
+            builder: (context, res, _) {
+              final info = res?.update;
+              if (res?.status != UpdateCheckStatus.available || info == null) {
+                return const SizedBox.shrink();
+              }
+              final wide = MediaQuery.sizeOf(context).width >= 600;
+              if (wide) {
+                return Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: FilledButton.tonalIcon(
+                    onPressed: () => startAppUpdate(
+                      context,
+                      info: info,
+                      appDb: context.read<AppDatabase>(),
+                    ),
+                    icon: const Icon(Icons.system_update, size: 18),
+                    label: Text('Güncelle ${info.tagName}'),
+                  ),
+                );
+              }
+              return IconButton(
+                tooltip: 'Tek tıkla güncelle (${info.tagName})',
+                icon: Badge(
+                  child: Icon(
+                    Icons.system_update,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                ),
+                onPressed: () => startAppUpdate(
+                  context,
+                  info: info,
+                  appDb: context.read<AppDatabase>(),
+                ),
+              );
+            },
+          ),
           IconButton(
             tooltip: 'Hesap & Oturum',
             icon: Icon(
@@ -457,7 +495,9 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
                   decoration: InputDecoration(
                     hintText: 'Ürün adı veya barkod',
                     prefixIcon: IconButton(
-                      tooltip: 'Kamera ile barkod okut',
+                      tooltip: isCameraScannerSupported
+                          ? 'Kamera ile barkod okut'
+                          : 'Barkod okut / gir',
                       icon: const Icon(Icons.qr_code_scanner),
                       onPressed: _scanBarcode,
                     ),

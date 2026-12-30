@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/receipt_photo_helper.dart';
 import '../core/trusted_clock.dart';
 import 'app_database.dart';
 import 'supabase_auth_service.dart';
@@ -1209,14 +1210,15 @@ class SupabaseSyncService extends ChangeNotifier {
   }) async {
     try {
       final bytes = await file.readAsBytes();
-      final objectPath = '$receiptId.jpg';
+      final format = detectImageFormat(bytes);
+      final objectPath = '$receiptId.${format.extension}';
       final uri = Uri.parse('${config.normalizedUrl}/storage/v1/object/receipt-photos/$objectPath');
       final resp = await _client.post(
         uri,
         headers: {
           'apikey': config.anonKey.trim(),
           'Authorization': 'Bearer ${(accessToken ?? config.anonKey).trim()}',
-          'Content-Type': 'image/jpeg',
+          'Content-Type': format.mimeType,
           'x-upsert': 'true',
         },
         body: bytes,

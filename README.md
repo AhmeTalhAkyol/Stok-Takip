@@ -86,5 +86,5 @@ lib/
     └── data_transfer/   # Excel/CSV sütun eşleştirme, JSON yedekleme, Supabase senkronizasyonu
 supabase/
 └── schema.sql   # PostgreSQL tabloları, stok/iptal trigger'ları, RLS politikaları ve silme koruması
-test/            # Birim ve widget testleri (108 test)
+test/            # Birim ve widget testleri (111 test)
 ```

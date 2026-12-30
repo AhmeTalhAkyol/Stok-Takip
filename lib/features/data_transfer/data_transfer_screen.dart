@@ -250,6 +250,7 @@ class _DataTransferScreenState extends State<DataTransferScreen> {
   Future<void> _restoreBackupJson() async {
     if (_busy) return;
     final service = context.read<ProductTransferService>();
+    final sync = context.read<SupabaseSyncService>();
     setState(() => _busy = true);
     try {
       final file = await FilePicker.pickFile(
@@ -277,6 +278,7 @@ class _DataTransferScreenState extends State<DataTransferScreen> {
 
       final bytes = await file.readAsBytes();
       final summary = await service.restoreBackupJsonBytes(bytes);
+      sync.tryAutoSync();
       _showSnack(
         'Yedek yüklendi: ${summary.products} ürün, '
         '${summary.receipts} fiş, ${summary.stockEntries} alış satırı, '

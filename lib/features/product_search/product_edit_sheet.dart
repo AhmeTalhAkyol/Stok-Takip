@@ -230,7 +230,9 @@ class _ProductEditSheetState extends State<ProductEditSheet> {
                       labelText: 'Barkod *',
                       prefixIcon: const Icon(Icons.qr_code),
                       suffixIcon: IconButton(
-                        tooltip: 'Kamera ile barkod okut',
+                        tooltip: isCameraScannerSupported
+                            ? 'Kamera ile barkod okut'
+                            : 'Barkod okut / gir',
                         icon: const Icon(Icons.qr_code_scanner),
                         onPressed: () async {
                           final code = await scanSingleBarcode(context, title: 'Ürün Barkodu Okut');

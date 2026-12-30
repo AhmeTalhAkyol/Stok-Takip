@@ -127,7 +127,9 @@ class _PriceHistoryScreenState extends State<PriceHistoryScreen> {
                   decoration: InputDecoration(
                     hintText: 'Ürün adı veya barkod ara',
                     prefixIcon: IconButton(
-                      tooltip: 'Kamera ile barkod okut',
+                      tooltip: isCameraScannerSupported
+                          ? 'Kamera ile barkod okut'
+                          : 'Barkod okut / gir',
                       icon: const Icon(Icons.qr_code_scanner),
                       onPressed: _scanBarcode,
                     ),

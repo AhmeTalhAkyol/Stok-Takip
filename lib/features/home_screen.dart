@@ -49,7 +49,11 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
     final dismissed = await UpdateChecker.getDismissedTag(appDb);
-    if (!mounted || dismissed == res.update!.tagName) return;
+    if (!mounted) return;
+    if (dismissed == res.update!.tagName) {
+      UpdateChecker.availableUpdate.value = null;
+      return;
+    }
     await showUpdateDialog(
       context,
       info: res.update!,

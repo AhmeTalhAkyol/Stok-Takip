@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.stoktakip" "\0"
-            VALUE "FileDescription", "stok_takip" "\0"
+            VALUE "FileDescription", "Stok Takip" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "stok_takip" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.stoktakip. All rights reserved." "\0"
             VALUE "OriginalFilename", "stok_takip.exe" "\0"
-            VALUE "ProductName", "stok_takip" "\0"
+            VALUE "ProductName", "Stok Takip" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END
