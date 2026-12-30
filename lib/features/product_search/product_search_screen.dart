@@ -614,7 +614,8 @@ class _ProductCard extends StatelessWidget {
     final p = result.product;
     final last = result.lastPurchase;
     final theme = Theme.of(context);
-    final costWithVat = last?.unitPriceKurus ?? p.purchasePriceWithVatKurus;
+    final costWithVat =
+        p.purchasePriceKurus > 0 ? p.purchasePriceWithVatKurus : (last?.unitPriceKurus ?? 0);
     final sellWithVat = p.sellingPriceWithVatKurus;
     final profitPct = Money.profitPercent(costWithVat, sellWithVat);
     final profitKurus = sellWithVat - costWithVat;

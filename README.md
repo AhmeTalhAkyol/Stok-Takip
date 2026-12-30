@@ -29,9 +29,9 @@ Perakende işletmeler, aktarlar ve marketler için geliştirilmiş **çevrim dı
   - Çakışmasız trigger tabanlı stok modeli (`stock_entries`, `sale_items`, `stock_adjustments` üzerinden atomik artırım/azaltım) ve kirli kayıt (`is_dirty`) çakışma koruması.
   - `Range` başlığıyla 1000+ satır sayfalama ve 500'lü paket gönderimi, otomatik arka plan eşitleme, buluttan silinen ürünlerin diğer cihazlardan otomatik temizlenmesi, çakışmasız barkod değişikliği senkronu ve API üzerinden silme/truncate koruması.
 - **Arayüz, Roller & Güncelleme**
-  - **Admin / Kasiyer Rol Sistemi (Admin PIN):** Kasiyer modunda alış fiyatları, kâr marjları, net kâr, mal kabul, ürün ekleme/düzenleme ve yönetim araçları gizlenir; satış, gün sonu özeti ve kısmi/tam iade açıktır. Admin PIN'i `SHA-256` ile şifrelenerek tüm cihazlara senkronize edilir.
+  - **Supabase Auth, RLS & Rol Bazlı Erişim (`pending` / `cashier` / `admin` / `owner`):** E-postasız kullanıcı adı + şifre ile giriş/kayıt, yeni hesaplar için yönetici onay ekranı (`PendingApprovalScreen`) ve uygulama içi **Kullanıcılar & Roller** yönetim ekranı. Kasiyer modunda alış fiyatları, kâr marjları, net kâr, mal kabul, ürün ekleme/düzenleme ve yönetim araçları hem arayüzde hem de PostgreSQL RLS politikalarıyla sınırlandırılır; satış, gün sonu özeti ve kısmi/tam iade açıktır. Supabase yapılandırılmamışsa uygulama tam yetkili çevrim dışı modda çalışır.
   - Material 3, açık / karanlık / sistem teması, telefon ve tablet uyumlu düzen.
-  - **Uygulama İçi Güncelleme Bildirimi:** GitHub Releases üzerinden yeni sürüm kontrolü ve tek tıkla APK indirme.
+  - **Uygulama İçi Güncelleme Bildirimi:** Public `Stok-Takip-Releases` GitHub Releases üzerinden yeni sürüm kontrolü, uygulama içi APK indirme, otomatik kurulum ve geçici dosya temizliği.
 
 ## Kurulum & Çalıştırma
 
@@ -70,10 +70,11 @@ flutter install
 
 ```text
 lib/
-├── core/        # Barkod doğrulama/stabilizer, dıt sesi, para/KDV, terazi, saat, tema, fotoğraf, CSV
-├── data/        # SQLite (AppDatabase), repository'ler, CSV/Excel/JSON aktarımı, Supabase sync
-├── domain/      # Product, Receipt, StockEntry, Sale, SaleItem, SKT/tedarikçi/rapor modelleri
+├── core/        # Barkod doğrulama/stabilizer, dıt sesi, para/KDV, terazi, saat, tema, roller, fotoğraf, CSV, güncelleme
+├── data/        # SQLite (AppDatabase), repository'ler, CSV/Excel/JSON aktarımı, Supabase Auth & Sync
+├── domain/      # Product, Receipt, StockEntry, Sale, SaleItem, Expense, SKT/tedarikçi/rapor modelleri
 └── features/
+    ├── auth/            # AuthGate, kullanıcı adı/şifre giriş-kayıt, onay bekleme ve Kullanıcılar & Roller yönetimi
     ├── product_search/  # Ürün arama, düzenleme, toplu fiyat güncelleme, SKT uyarıları, stok düzeltme geçmişi
     ├── sales/           # Satış sepeti, bekletme, ödeme onayı, kısmi/tam iade, gün sonu/haftalık/aylık rapor
     ├── expenses/        # Gider/masraf girişi (kira, maaş, fatura, günlük ihtiyaç) ve aylık özet
@@ -81,6 +82,6 @@ lib/
     ├── price_history/   # Ürün alış fiyatı geçmişi grafiği ve kronolojik liste
     └── data_transfer/   # Excel/CSV sütun eşleştirme, JSON yedekleme, Supabase senkronizasyonu
 supabase/
-└── schema.sql   # PostgreSQL tabloları, stok/iptal trigger'ları ve silme koruması
-test/            # Birim ve widget testleri (104 test)
+└── schema.sql   # PostgreSQL tabloları, stok/iptal trigger'ları, RLS politikaları ve silme koruması
+test/            # Birim ve widget testleri (108 test)
 ```

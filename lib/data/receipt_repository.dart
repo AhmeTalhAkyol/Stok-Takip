@@ -356,13 +356,13 @@ class ReceiptRepository {
         }
       }
 
-      // Düzeltilen satır ürünün en son alış kaydıysa ürün kartındaki alış fiyatını da senkron tut.
+      // Düzeltilen satır ürünün en son aktif alış kaydıysa ürün kartındaki alış fiyatını da senkron tut.
       if (updated.unitPurchasePriceKurus > 0) {
         final latestRows = await txn.rawQuery('''
           SELECT e.id
           FROM stock_entries e
           JOIN receipts r ON r.id = e.receipt_id
-          WHERE e.barcode = ?
+          WHERE e.barcode = ? AND COALESCE(r.is_deleted, 0) = 0
           ORDER BY r.receipt_date DESC, e.rowid DESC
           LIMIT 1
         ''', [barcode]);
@@ -520,6 +520,7 @@ class ReceiptRepository {
   /// stoklarını TEK SQLite transaction içinde geri düşer.
   /// Zaten silinmişse tekrar stok düşmez (idempotent).
   Future<bool> deleteReceipt(String receiptId) async {
+    final nowUtc = TrustedClock.now().toUtc().toIso8601String();
     return _appDb.db.transaction((txn) async {
       final rows = await txn.query('receipts', where: 'id = ?', whereArgs: [receiptId]);
       if (rows.isEmpty) throw StateError('Belge bulunamadı: $receiptId');
@@ -530,10 +531,13 @@ class ReceiptRepository {
         where: 'receipt_id = ?',
         whereArgs: [receiptId],
       );
+      final affectedBarcodes = <String>{};
       for (final e in entries) {
+        final barcode = e['barcode'] as String;
+        affectedBarcodes.add(barcode);
         await txn.rawUpdate(
           'UPDATE products SET current_stock = current_stock - ? WHERE barcode = ?',
-          [(e['quantity'] as num).toInt(), e['barcode'] as String],
+          [(e['quantity'] as num).toInt(), barcode],
         );
       }
 
@@ -543,6 +547,42 @@ class ReceiptRepository {
         where: 'id = ?',
         whereArgs: [receiptId],
       );
+
+      // Silinen fiş ürünün en son alış kaydıysa güncel alış fiyatını bir önceki aktif fişe geri çek.
+      for (final barcode in affectedBarcodes) {
+        final prevRows = await txn.rawQuery('''
+          SELECT e.unit_purchase_price_kurus, e.vat_rate, r.doc_type
+          FROM stock_entries e
+          JOIN receipts r ON r.id = e.receipt_id
+          WHERE e.barcode = ? AND COALESCE(r.is_deleted, 0) = 0
+          ORDER BY r.receipt_date DESC, e.rowid DESC
+          LIMIT 1
+        ''', [barcode]);
+        if (prevRows.isEmpty) continue;
+        final prevGross = (prevRows.first['unit_purchase_price_kurus'] as num).toInt();
+        if (prevGross <= 0) continue;
+        final prodRows = await txn.query(
+          'products',
+          columns: ['vat_rate'],
+          where: 'barcode = ?',
+          whereArgs: [barcode],
+        );
+        if (prodRows.isEmpty) continue;
+        final isInvoice =
+            ReceiptType.fromDb(prevRows.first['doc_type'] as String?) == ReceiptType.invoice;
+        final productVat = (prodRows.first['vat_rate'] as num?)?.toInt() ?? 1;
+        final entryVat = (prevRows.first['vat_rate'] as num?)?.toInt() ?? productVat;
+        final effectiveVat = isInvoice ? entryVat : productVat;
+        final netPurchaseKurus = Money.netFromGross(prevGross, effectiveVat);
+        await txn.rawUpdate(
+          '''UPDATE products
+             SET purchase_price_kurus = ?,
+                 updated_at = ?,
+                 is_dirty = 1
+             WHERE barcode = ?''',
+          [netPurchaseKurus, nowUtc, barcode],
+        );
+      }
       return true;
     });
   }

@@ -120,7 +120,19 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
     var expenseSummary = ExpenseSummary.empty;
     if (mounted) {
       try {
-        expenseSummary = await context.read<ExpenseRepository>().getSummary(from: from, to: to);
+        // Aylık raporda giderler ExpensesScreen ile birebir aynı takvim ayı aralığından alınır.
+        final (expFrom, expTo) = _period == ReportPeriod.month
+            ? (
+                DateTime(activeMonth.year, activeMonth.month, 1),
+                DateTime(
+                  activeMonth.month == 12 ? activeMonth.year + 1 : activeMonth.year,
+                  activeMonth.month == 12 ? 1 : activeMonth.month + 1,
+                  1,
+                ),
+              )
+            : (from, to);
+        expenseSummary =
+            await context.read<ExpenseRepository>().getSummary(from: expFrom, to: expTo);
       } catch (_) {}
     }
     if (!mounted) return;

@@ -5,6 +5,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:stok_takip/data/app_database.dart';
 import 'package:stok_takip/data/product_repository.dart';
 import 'package:stok_takip/data/receipt_repository.dart';
+import 'package:stok_takip/data/sale_repository.dart';
 import 'package:stok_takip/domain/models.dart';
 import 'package:stok_takip/features/receipt/receipt_history_screen.dart';
 
@@ -293,5 +294,134 @@ void main() {
     ));
     final entriesAfterHeaderEdit = await receipts.getEntries('r-fis');
     expect(entriesAfterHeaderEdit.single.entry.vatRate, 0);
+  });
+
+  test('son fiş silinince alış fiyatı önceki aktif fişe döner ve updateEntry silinen fişi yoksayar',
+      () async {
+    await products.insert(const Product(barcode: '0030', name: 'Kahve', vatRate: 0));
+
+    // 1. fiş: 100 TL
+    await receipts.confirmReceipt(
+      Receipt(
+        id: 'r-del-1',
+        supplierName: 'Tedarikçi 1',
+        receiptDate: DateTime(2026, 4, 1),
+        totalAmountKurus: 10000,
+      ),
+      const [
+        StockEntry(
+          id: 'e-del-1',
+          receiptId: 'r-del-1',
+          barcode: '0030',
+          quantity: 5,
+          unitPurchasePriceKurus: 10000,
+          vatRate: 0,
+        ),
+      ],
+    );
+    // 2. fiş (daha yeni): 150 TL
+    await receipts.confirmReceipt(
+      Receipt(
+        id: 'r-del-2',
+        supplierName: 'Tedarikçi 2',
+        receiptDate: DateTime(2026, 4, 10),
+        totalAmountKurus: 15000,
+      ),
+      const [
+        StockEntry(
+          id: 'e-del-2',
+          receiptId: 'r-del-2',
+          barcode: '0030',
+          quantity: 5,
+          unitPurchasePriceKurus: 15000,
+          vatRate: 0,
+        ),
+      ],
+    );
+    expect((await products.getByBarcode('0030'))!.purchasePriceKurus, 15000);
+
+    // 2. fiş silinince ürün alış fiyatı 1. fişin fiyatına (100 TL) geri dönmeli
+    await receipts.deleteReceipt('r-del-2');
+    expect((await products.getByBarcode('0030'))!.purchasePriceKurus, 10000);
+    expect((await products.getByBarcode('0030'))!.currentStock, 5);
+
+    // Şimdi 1. fişin satır fiyatı 110 TL'ye düzeltilince (silinmiş r-del-2 yoksayılarak) ürün kartı güncellenmeli
+    await receipts.updateEntry(const StockEntry(
+      id: 'e-del-1',
+      receiptId: 'r-del-1',
+      barcode: '0030',
+      quantity: 5,
+      unitPurchasePriceKurus: 11000,
+      vatRate: 0,
+    ));
+    expect((await products.getByBarcode('0030'))!.purchasePriceKurus, 11000);
+  });
+
+  test('ürün kartında elle güncellenen alış fiyatı eski fiş fiyatına göre satış kârında önceliklidir',
+      () async {
+    final sales = SaleRepository(db);
+    await products.insert(const Product(
+      barcode: '0040',
+      name: 'Bal',
+      sellingPriceKurus: 20000,
+      vatRate: 0,
+    ));
+    await receipts.confirmReceipt(
+      Receipt(
+        id: 'r-bal',
+        supplierName: 'Arıcı',
+        receiptDate: DateTime(2026, 4, 1),
+        totalAmountKurus: 10000,
+      ),
+      const [
+        StockEntry(
+          id: 'e-bal',
+          receiptId: 'r-bal',
+          barcode: '0040',
+          quantity: 10,
+          unitPurchasePriceKurus: 10000,
+          vatRate: 0,
+        ),
+      ],
+    );
+    // Kullanıcı ürün kartından alış fiyatını 140 TL'ye güncelliyor
+    await products.update(const Product(
+      barcode: '0040',
+      name: 'Bal',
+      sellingPriceKurus: 20000,
+      purchasePriceKurus: 14000,
+      vatRate: 0,
+    ));
+    final saleTime = DateTime(2026, 4, 2, 12, 0);
+    await sales.recordSale(
+      Sale(
+        id: 's-bal',
+        saleDate: saleTime,
+        paymentMethod: PaymentMethod.cash,
+        subtotalKurus: 20000,
+        finalTotalKurus: 20000,
+        priceAdjustmentKurus: 0,
+      ),
+      const [
+        SaleItem(
+          id: 'si-bal',
+          saleId: 's-bal',
+          barcode: '0040',
+          quantity: 1,
+          isWeighted: false,
+          unitPriceKurus: 20000,
+          lineTotalKurus: 20000,
+          vatRate: 0,
+          vatKurus: 0,
+        ),
+      ],
+    );
+
+    final report = await sales.getReport(
+      from: DateTime(2026, 4, 2, 0, 0),
+      to: DateTime(2026, 4, 3, 0, 0),
+    );
+    expect(report.totalCostKurus, 14000);
+    expect(report.estimatedProfitKurus, 6000);
   });
 }

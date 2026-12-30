@@ -181,8 +181,11 @@ class SaleRepository {
 
       final prodPurchaseNet = (r['prod_purchase_net'] as num?)?.toInt() ?? 0;
       final prodVat = (r['prod_vat_rate'] as num?)?.toInt() ?? 1;
-      final unitCostGross = latestReceiptCostByBarcode[barcode] ??
-          (prodPurchaseNet > 0 ? Money.addVat(prodPurchaseNet, prodVat) : 0);
+      // Ürün kartındaki güncel alış fiyatı (fiş onayı, düzenleme veya Excel aktarımıyla güncellenir)
+      // önceliklidir; girilmemişse en son fiş alış fiyatına düşülür.
+      final unitCostGross = prodPurchaseNet > 0
+          ? Money.addVat(prodPurchaseNet, prodVat)
+          : (latestReceiptCostByBarcode[barcode] ?? 0);
 
       var lineCost = 0;
       if (unitCostGross > 0) {

@@ -123,14 +123,14 @@ class _LoginScreenState extends State<LoginScreen> {
     });
 
     final auth = context.read<SupabaseAuthService>();
-    final sync = context.read<SupabaseSyncService>();
     try {
-      final session = _isSignUp
-          ? await auth.signUp(widget.config, username: username, password: password)
-          : await auth.signIn(widget.config, username: username, password: password);
-      if (session.role.isApproved) {
-        sync.tryAutoSync();
+      if (_isSignUp) {
+        await auth.signUp(widget.config, username: username, password: password);
+      } else {
+        await auth.signIn(widget.config, username: username, password: password);
       }
+      // Onaylı oturumda AuthGate HomeScreen'i mount eder ve HomeScreen ilk senkronu
+      // çalıştırıp ekranları yeniler (çift tryAutoSync yarışını önler).
     } on SupabaseAuthException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } catch (e) {
@@ -290,12 +290,9 @@ class _PendingApprovalScreenState extends State<PendingApprovalScreen> {
       _message = null;
     });
     final auth = context.read<SupabaseAuthService>();
-    final sync = context.read<SupabaseSyncService>();
     try {
       final role = await auth.refreshMyRole(widget.config);
-      if (role != null && role.isApproved) {
-        sync.tryAutoSync();
-      } else if (mounted) {
+      if ((role == null || !role.isApproved) && mounted) {
         setState(() => _message = 'Hesabınız hâlâ onay bekliyor.');
       }
     } catch (e) {
