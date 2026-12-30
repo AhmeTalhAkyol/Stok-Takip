@@ -33,13 +33,15 @@ class SalesScreen extends StatefulWidget {
 }
 
 class _SalesScreenState extends State<SalesScreen> {
-  final _scanner = MobileScannerController(
-    autoStart: false,
-    detectionSpeed: DetectionSpeed.normal,
-    detectionTimeoutMs: 100,
-    autoZoom: true,
-    formats: BarcodeValidator.retailFormats,
-  );
+  final MobileScannerController? _scanner = isCameraScannerSupported
+      ? MobileScannerController(
+          autoStart: false,
+          detectionSpeed: DetectionSpeed.normal,
+          detectionTimeoutMs: 100,
+          autoZoom: true,
+          formats: BarcodeValidator.retailFormats,
+        )
+      : null;
   final _stabilizer = BarcodeStabilizer();
   final _cart = SaleCart();
   final List<HeldCart> _heldCarts = [];
@@ -54,7 +56,7 @@ class _SalesScreenState extends State<SalesScreen> {
   void initState() {
     super.initState();
     if (widget.isActive) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _scanner.start());
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scanner.safeStart());
     }
   }
 
@@ -64,16 +66,16 @@ class _SalesScreenState extends State<SalesScreen> {
     if (oldWidget.isActive != widget.isActive) {
       if (widget.isActive) {
         _stabilizer.markResumed();
-        _scanner.start();
+        _scanner.safeStart();
       } else {
-        _scanner.stop();
+        _scanner.safeStop();
       }
     }
   }
 
   @override
   void dispose() {
-    _scanner.dispose();
+    _scanner.safeDispose();
     _cart.dispose();
     _manualController.dispose();
     _manualFocus.dispose();
@@ -111,7 +113,7 @@ class _SalesScreenState extends State<SalesScreen> {
     _busy = true;
     final repo = context.read<ProductRepository>();
     final messenger = ScaffoldMessenger.of(context);
-    await _scanner.pause();
+    await _scanner.safePause();
     Product? picked;
     try {
       if (!mounted) return;
@@ -149,7 +151,7 @@ class _SalesScreenState extends State<SalesScreen> {
     if (mounted && widget.isActive) {
       _lastScanAt = DateTime.now();
       _stabilizer.markResumed();
-      await _scanner.start();
+      await _scanner.safeStart();
     }
   }
 
@@ -228,7 +230,7 @@ class _SalesScreenState extends State<SalesScreen> {
     _busy = true;
     final repo = context.read<ProductRepository>();
     final messenger = ScaffoldMessenger.of(context);
-    await _scanner.pause();
+    await _scanner.safePause();
     try {
       if (!mounted) return;
       final created = await showProductEditSheet(
@@ -257,14 +259,14 @@ class _SalesScreenState extends State<SalesScreen> {
       if (mounted && widget.isActive) {
         _lastScanAt = DateTime.now();
         _stabilizer.markResumed();
-        await _scanner.start();
+        await _scanner.safeStart();
       }
     }
   }
 
   Future<void> _promptWeightAndAdd(Product product) async {
     _busy = true;
-    await _scanner.pause();
+    await _scanner.safePause();
     try {
       if (!mounted) return;
       final grams = await showWeightedEntryDialog(context, product: product);
@@ -276,7 +278,7 @@ class _SalesScreenState extends State<SalesScreen> {
       if (mounted && widget.isActive) {
         _lastScanAt = DateTime.now();
         _stabilizer.markResumed();
-        await _scanner.start();
+        await _scanner.safeStart();
       }
     }
   }
@@ -284,7 +286,7 @@ class _SalesScreenState extends State<SalesScreen> {
   Future<void> _editCartLine(SaleCartLine line) async {
     if (_busy) return;
     _busy = true;
-    await _scanner.pause();
+    await _scanner.safePause();
     try {
       if (!mounted) return;
       final res = await showCartLineEditDialog(context, line: line);
@@ -304,7 +306,7 @@ class _SalesScreenState extends State<SalesScreen> {
       if (mounted && widget.isActive) {
         _lastScanAt = DateTime.now();
         _stabilizer.markResumed();
-        await _scanner.start();
+        await _scanner.safeStart();
       }
     }
   }
@@ -315,7 +317,7 @@ class _SalesScreenState extends State<SalesScreen> {
     final salesRepo = context.read<SaleRepository>();
     final sync = context.read<SupabaseSyncService>();
     final messenger = ScaffoldMessenger.of(context);
-    await _scanner.pause();
+    await _scanner.safePause();
     try {
       if (!mounted) return;
       final res = await showSaleCheckoutDialog(context, cart: _cart);
@@ -350,7 +352,7 @@ class _SalesScreenState extends State<SalesScreen> {
       if (mounted && widget.isActive) {
         _lastScanAt = DateTime.now();
         _stabilizer.markResumed();
-        await _scanner.start();
+        await _scanner.safeStart();
       }
     }
   }
@@ -374,7 +376,7 @@ class _SalesScreenState extends State<SalesScreen> {
 
   Future<void> _openHeldCartsSheet() async {
     if (_heldCarts.isEmpty) return;
-    await _scanner.pause();
+    await _scanner.safePause();
     if (!mounted) return;
     await showModalBottomSheet<void>(
       context: context,
@@ -451,7 +453,7 @@ class _SalesScreenState extends State<SalesScreen> {
     if (mounted && widget.isActive) {
       _lastScanAt = DateTime.now();
       _stabilizer.markResumed();
-      await _scanner.start();
+      await _scanner.safeStart();
     }
   }
 
@@ -484,13 +486,13 @@ class _SalesScreenState extends State<SalesScreen> {
           IconButton(
             tooltip: 'Fener',
             icon: const Icon(Icons.flashlight_on_outlined),
-            onPressed: () => _scanner.toggleTorch(),
+            onPressed: () => _scanner.safeToggleTorch(),
           ),
           IconButton(
             tooltip: 'Satış & Gün Sonu Raporu',
             icon: const Icon(Icons.bar_chart),
             onPressed: () async {
-              await _scanner.pause();
+              await _scanner.safePause();
               if (!context.mounted) return;
               await Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const SalesReportScreen()),
@@ -498,7 +500,7 @@ class _SalesScreenState extends State<SalesScreen> {
               if (mounted && widget.isActive) {
                 _lastScanAt = DateTime.now();
                 _stabilizer.markResumed();
-                await _scanner.start();
+                await _scanner.safeStart();
               }
             },
           ),

@@ -1,7 +1,37 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import 'scan_beep.dart';
+
+/// Kamera tabanlı barkod taramanın desteklendiği mobil platformlar (Android / iOS).
+/// Windows/Linux/macOS masaüstünde USB/Bluetooth HID barkod okuyucu veya elle giriş kullanılır.
+bool get isCameraScannerSupported => !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+
+/// Masaüstü platformlarda [MobileScannerController] çağrılarını güvenle atlar.
+extension SafeMobileScannerExt on MobileScannerController? {
+  Future<void> safeStart() async {
+    if (isCameraScannerSupported) await this?.start();
+  }
+
+  Future<void> safePause() async {
+    if (isCameraScannerSupported) await this?.pause();
+  }
+
+  Future<void> safeStop() async {
+    if (isCameraScannerSupported) await this?.stop();
+  }
+
+  Future<void> safeToggleTorch() async {
+    if (isCameraScannerSupported) await this?.toggleTorch();
+  }
+
+  void safeDispose() {
+    if (isCameraScannerSupported) this?.dispose();
+  }
+}
 
 /// Market/depo barkodları için güvenli format ve doğrulama yardımcıları.
 ///
@@ -148,7 +178,7 @@ class BarcodeScannerView extends StatefulWidget {
     this.stabilizer,
   });
 
-  final MobileScannerController controller;
+  final MobileScannerController? controller;
   final ValueChanged<String> onValidBarcode;
   final String permissionDeniedMessage;
   final BarcodeStabilizer? stabilizer;
@@ -162,6 +192,33 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> {
 
   @override
   Widget build(BuildContext context) {
+    if (!isCameraScannerSupported || widget.controller == null) {
+      final theme = Theme.of(context);
+      return Container(
+        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
+        alignment: Alignment.center,
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.qr_code_scanner, size: 44, color: theme.colorScheme.primary),
+            const SizedBox(height: 10),
+            Text(
+              'USB / Bluetooth Barkod Okuyucu Hazır',
+              style: theme.textTheme.titleMedium,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Masaüstü sürümünde barkod okuyucunuzla okutabilir veya aşağıdaki alandan barkod / ürün adı girebilirsiniz.',
+              style: theme.textTheme.bodySmall,
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      );
+    }
+
     return LayoutBuilder(
       builder: (context, constraints) {
         final w = constraints.maxWidth;
@@ -186,7 +243,7 @@ class _BarcodeScannerViewState extends State<BarcodeScannerView> {
             fit: StackFit.expand,
             children: [
               MobileScanner(
-                controller: widget.controller,
+                controller: widget.controller!,
                 scanWindow: detectRect,
                 onDetect: (capture) {
                   final code = BarcodeValidator.pickValidCode(capture);
@@ -261,8 +318,43 @@ class _ScanWindowPainter extends CustomPainter {
       oldDelegate.rect != rect || oldDelegate.borderColor != borderColor;
 }
 
-/// Tek bir barkod okutup sonucu döndüren tam ekran kamera tarayıcısı.
-Future<String?> scanSingleBarcode(BuildContext context, {String title = 'Barkod Okut'}) {
+/// Tek bir barkod okutup sonucu döndüren tarayıcı (mobilde kamera, masaüstünde giriş penceresi).
+Future<String?> scanSingleBarcode(BuildContext context, {String title = 'Barkod Okut'}) async {
+  if (!isCameraScannerSupported) {
+    final ctrl = TextEditingController();
+    final res = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          textInputAction: TextInputAction.done,
+          onSubmitted: (v) {
+            final t = v.trim();
+            if (t.isNotEmpty) Navigator.pop(ctx, t);
+          },
+          decoration: const InputDecoration(
+            labelText: 'Barkod okutun veya yazın',
+            prefixIcon: Icon(Icons.qr_code),
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Vazgeç')),
+          FilledButton(
+            onPressed: () {
+              final t = ctrl.text.trim();
+              if (t.isNotEmpty) Navigator.pop(ctx, t);
+            },
+            child: const Text('Tamam'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    return res;
+  }
   return Navigator.of(context).push<String>(
     MaterialPageRoute(builder: (_) => _SingleBarcodeScanScreen(title: title)),
   );

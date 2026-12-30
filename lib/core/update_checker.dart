@@ -23,6 +23,7 @@ class UpdateInfo {
     required this.downloadUrl,
     required this.releaseUrl,
     required this.isPrerelease,
+    this.windowsDownloadUrl,
   });
 
   final String tagName;
@@ -32,6 +33,7 @@ class UpdateInfo {
   final String downloadUrl;
   final String releaseUrl;
   final bool isPrerelease;
+  final String? windowsDownloadUrl;
 }
 
 enum UpdateCheckStatus { available, upToDate, failed }
@@ -103,15 +105,19 @@ class UpdateChecker {
       final releaseUrl = (raw['html_url'] as String?)?.trim() ??
           'https://github.com/$repoOwner/$repoName/releases/tag/$tag';
       var downloadUrl = releaseUrl;
+      String? windowsDownloadUrl;
       final assets = raw['assets'];
       if (assets is List) {
         for (final asset in assets) {
           if (asset is! Map) continue;
           final name = ((asset['name'] as String?) ?? '').toLowerCase();
           final url = (asset['browser_download_url'] as String?)?.trim() ?? '';
-          if (name.endsWith('.apk') && url.isNotEmpty) {
+          if (url.isEmpty) continue;
+          if (name.endsWith('.apk') && downloadUrl == releaseUrl) {
             downloadUrl = url;
-            break;
+          } else if ((name.endsWith('.zip') || name.endsWith('.exe')) &&
+              windowsDownloadUrl == null) {
+            windowsDownloadUrl = url;
           }
         }
       }
@@ -126,6 +132,7 @@ class UpdateChecker {
         downloadUrl: downloadUrl,
         releaseUrl: releaseUrl,
         isPrerelease: raw['prerelease'] == true,
+        windowsDownloadUrl: windowsDownloadUrl,
       );
     }
     return best;
@@ -364,7 +371,10 @@ Future<void> showUpdateDialog(
     if (isAndroidApk) {
       await _showInAppDownloadDialog(context, info);
     } else {
-      final uri = Uri.tryParse(info.downloadUrl);
+      final targetUrl = (!kIsWeb && Platform.isWindows)
+          ? (info.windowsDownloadUrl ?? info.releaseUrl)
+          : info.downloadUrl;
+      final uri = Uri.tryParse(targetUrl);
       if (uri != null) {
         final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
         if (!launched) {

@@ -30,12 +30,14 @@ class ReceiptSessionScreen extends StatefulWidget {
 class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
   // Android'de varsayılan bundled (çevrim dışı) ML Kit modeli kullanılır.
   // 2 kare doğrulaması + tekrar engelleme BarcodeStabilizer ile yapılır.
-  final _scanner = MobileScannerController(
-    detectionSpeed: DetectionSpeed.normal,
-    detectionTimeoutMs: 100,
-    autoZoom: true,
-    formats: BarcodeValidator.retailFormats,
-  );
+  final MobileScannerController? _scanner = isCameraScannerSupported
+      ? MobileScannerController(
+          detectionSpeed: DetectionSpeed.normal,
+          detectionTimeoutMs: 100,
+          autoZoom: true,
+          formats: BarcodeValidator.retailFormats,
+        )
+      : null;
   final _stabilizer = BarcodeStabilizer();
   final _manualController = TextEditingController();
   final _manualFocus = FocusNode();
@@ -63,7 +65,7 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
   @override
   void dispose() {
     draft.removeListener(_persistDraft);
-    _scanner.dispose();
+    _scanner.safeDispose();
     _manualController.dispose();
     _manualFocus.dispose();
     super.dispose();
@@ -99,7 +101,7 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
   Future<void> _handleBarcode(String code, {required bool fromCamera}) async {
     _busy = true;
     _lastCode = code;
-    if (fromCamera) await _scanner.pause();
+    if (fromCamera) await _scanner.safePause();
     try {
       await _showLineSheet(code);
     } finally {
@@ -107,7 +109,7 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
       if (fromCamera && mounted) {
         _resumedAt = DateTime.now();
         _stabilizer.markResumed();
-        await _scanner.start();
+        await _scanner.safeStart();
       }
     }
   }
@@ -298,7 +300,7 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
     final sync = context.read<SupabaseSyncService>();
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);
-    await _scanner.pause();
+    await _scanner.safePause();
     var saved = false;
     try {
       if (!mounted) return;
@@ -326,7 +328,7 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
       _busy = false;
       if (!saved && mounted) {
         _resumedAt = DateTime.now();
-        await _scanner.start();
+        await _scanner.safeStart();
       }
     }
   }
@@ -377,7 +379,7 @@ class _ReceiptSessionScreenState extends State<ReceiptSessionScreen> {
             IconButton(
               tooltip: 'Fener',
               icon: const Icon(Icons.flashlight_on_outlined),
-              onPressed: () => _scanner.toggleTorch(),
+              onPressed: () => _scanner.safeToggleTorch(),
             ),
           ],
         ),

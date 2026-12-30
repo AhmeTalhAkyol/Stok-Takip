@@ -1,6 +1,12 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'core/day_cutoff_store.dart';
 import 'core/role_controller.dart';
@@ -19,7 +25,17 @@ import 'features/auth/auth_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final db = await AppDatabase.open();
+  String? desktopDbPath;
+  if (!kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+    final supportDir = await getApplicationSupportDirectory();
+    if (!await supportDir.exists()) {
+      await supportDir.create(recursive: true);
+    }
+    desktopDbPath = p.join(supportDir.path, 'stok_takip.db');
+  }
+  final db = await AppDatabase.open(path: desktopDbPath);
   await TrustedClock.loadSavedOffset(db);
   final themeController = ThemeController(db);
   await themeController.load();
