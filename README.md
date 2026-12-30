@@ -2,10 +2,12 @@
 
 Perakende işletmeler, aktarlar ve marketler için geliştirilmiş **çevrim dışı öncelikli (offline-first)**, barkod ve terazi etiketi destekli Flutter stok, mal kabul ve satış uygulaması.
 
+> **Son Sürüm:** [`v1.1.2`](https://github.com/AhmeTalhAkyol/Stok-Takip-Releases/releases/latest) — Android APK indirmeleri public [Stok-Takip-Releases](https://github.com/AhmeTalhAkyol/Stok-Takip-Releases/releases) deposundan yayınlanır ve uygulama içi otomatik güncelleyici ile cihazlara ulaşır.
+
 ## Öne Çıkan Özellikler
 
 - **Akıllı Barkod & Terazi Okuma**
-  - Kamera (`mobile_scanner`, çevrim dışı ML Kit) ve Bluetooth HID barkod okuyucu desteği.
+  - Kamera (`mobile_scanner`, çevrim dışı ML Kit) ve Bluetooth HID barkod okuyucu desteği; `EAN-13`, `EAN-8`, `UPC-A` (12 haneli ithal ürünler), `Code128` ve `QR` desteği.
   - 2 kare doğrulama + 3,5 saniye sabit barkod çift okuma koruması + POS tarzı "dıt" bip sesi ve titreşim.
   - `27` / `28` / `29` önekli EAN-13 terazi etiketlerinden 7 haneli ürün anahtarını ve gramajı (`1,012 kg`) otomatik çözme.
   - **Barkodsuz ürün & barkod düzenleme:** Yeni ürün eklerken tek tıkla çakışmayan sıralı mağaza içi kod (`200001`, `200002`, ...) üretme ve mevcut ürün barkodlarını (stok ve geçmiş kayıtları koruyarak) düzenleme.
