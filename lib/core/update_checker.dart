@@ -53,7 +53,7 @@ class UpdateCheckResult {
 /// GitHub Releases API üzerinden uygulama içi güncelleme kontrolü.
 class UpdateChecker {
   static const String repoOwner = 'AhmeTalhAkyol';
-  static const String repoName = 'Stok-Takip';
+  static const String repoName = 'Stok-Takip-Releases';
   static const String _dismissedKey = 'dismissed_update_tag';
 
   static Uri get _releasesUri => Uri.parse(
