@@ -2,7 +2,7 @@
 
 Perakende işletmeler, aktarlar ve marketler için geliştirilmiş **çevrim dışı öncelikli (offline-first)**, barkod ve terazi etiketi destekli Flutter stok, mal kabul ve satış uygulaması.
 
-> **Son Sürüm:** [`v1.2.0`](https://github.com/AhmeTalhAkyol/Stok-Takip-Releases/releases/latest) — Android APK ve Windows Masaüstü (`.exe` / `.zip`) indirmeleri public [Stok-Takip-Releases](https://github.com/AhmeTalhAkyol/Stok-Takip-Releases/releases) deposundan yayınlanır ve uygulama içi otomatik güncelleyici ile cihazlara ulaşır.
+> **Son Sürüm:** [`v1.2.1`](https://github.com/AhmeTalhAkyol/Stok-Takip-Releases/releases/latest) — Android APK ve Windows Masaüstü (`.exe` / `.zip`) indirmeleri public [Stok-Takip-Releases](https://github.com/AhmeTalhAkyol/Stok-Takip-Releases/releases) deposundan yayınlanır ve uygulama içi otomatik güncelleyici ile cihazlara ulaşır.
 
 ## Öne Çıkan Özellikler
 
@@ -33,7 +33,7 @@ Perakende işletmeler, aktarlar ve marketler için geliştirilmiş **çevrim dı
 - **Arayüz, Roller & Güncelleme**
   - **Supabase Auth, RLS & Rol Bazlı Erişim (`pending` / `cashier` / `admin` / `owner`):** E-postasız kullanıcı adı + şifre ile giriş/kayıt, yeni hesaplar için yönetici onay ekranı (`PendingApprovalScreen`) ve uygulama içi **Kullanıcılar & Roller** yönetim ekranı. Kasiyer modunda alış fiyatları, kâr marjları, net kâr, mal kabul, ürün ekleme/düzenleme ve yönetim araçları hem arayüzde hem de PostgreSQL RLS politikalarıyla sınırlandırılır; satış, gün sonu özeti ve kısmi/tam iade açıktır. Supabase yapılandırılmamışsa uygulama tam yetkili çevrim dışı modda çalışır.
   - Material 3, açık / karanlık / sistem teması, Android telefon, tablet ve **Windows masaüstü (`.exe`)** uyumlu düzen (`sqflite_common_ffi` yerel veritabanı + USB/Bluetooth barkod okuyucu).
-  - **Uygulama İçi Güncelleme Bildirimi:** Public `Stok-Takip-Releases` GitHub Releases üzerinden yeni sürüm kontrolü, Android'de uygulama içi APK indirme & otomatik kurulum, Windows'ta tek tıkla `.zip` indirme.
+  - **Uygulama İçi Güncelleme Bildirimi:** Public `Stok-Takip-Releases` GitHub Releases üzerinden yeni sürüm kontrolü; hem Android'de (`.apk`) hem Windows'ta (`.zip`) tek tıkla uygulama içi indirme, otomatik kurulum/yeniden başlatma ve geçici dosya temizliği.
 
 ## Kurulum & Çalıştırma
 

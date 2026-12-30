@@ -217,37 +217,45 @@ class UpdateChecker {
   }
 
   /// Daha önce uygulama içi güncelleme için geçici klasöre indirilen
-  /// `.apk` ve yarım `.part` dosyalarını temizler (boşuna yer kaplamaz).
+  /// `.apk`, `.zip`, `.part` ve güncelleyici script dosyalarını temizler.
   static Future<void> cleanupDownloadedApks() async {
     if (kIsWeb) return;
     try {
       final dir = await getTemporaryDirectory();
       if (!dir.existsSync()) return;
       for (final entity in dir.listSync()) {
-        if (entity is File) {
-          final name = p.basename(entity.path);
-          if (name.startsWith('stok_takip_update_') &&
-              (name.endsWith('.apk') || name.endsWith('.apk.part'))) {
-            try {
-              await entity.delete();
-            } catch (_) {}
-          }
+        final name = p.basename(entity.path);
+        if (entity is File &&
+            name.startsWith('stok_takip_update_') &&
+            (name.endsWith('.apk') ||
+                name.endsWith('.apk.part') ||
+                name.endsWith('.zip') ||
+                name.endsWith('.zip.part') ||
+                name.endsWith('.ps1'))) {
+          try {
+            await entity.delete();
+          } catch (_) {}
+        } else if (entity is Directory && name.startsWith('stok_takip_extract_')) {
+          try {
+            await entity.delete(recursive: true);
+          } catch (_) {}
         }
       }
     } catch (_) {}
   }
 
-  /// APK dosyasını parça parça (stream) geçici klasöre indirir.
+  /// Güncelleme dosyasını (`.apk` veya `.zip`) parça parça (stream) geçici klasöre indirir.
   /// İptal edilirse yarım dosyayı silip `null` döner.
-  static Future<File?> downloadApk({
+  static Future<File?> downloadUpdateFile({
     required String url,
     required String tagName,
+    required String extension,
     required void Function(int receivedBytes, int totalBytes) onProgress,
     bool Function()? isCancelled,
   }) async {
     final safeTag = tagName.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
     final dir = await getTemporaryDirectory();
-    final finalPath = p.join(dir.path, 'stok_takip_update_$safeTag.apk');
+    final finalPath = p.join(dir.path, 'stok_takip_update_$safeTag.$extension');
     final partPath = '$finalPath.part';
     final partFile = File(partPath);
     if (partFile.existsSync()) await partFile.delete();
@@ -296,6 +304,81 @@ class UpdateChecker {
     } finally {
       client.close();
     }
+  }
+
+  /// Android için `.apk` dosyasını indirir.
+  static Future<File?> downloadApk({
+    required String url,
+    required String tagName,
+    required void Function(int receivedBytes, int totalBytes) onProgress,
+    bool Function()? isCancelled,
+  }) =>
+      downloadUpdateFile(
+        url: url,
+        tagName: tagName,
+        extension: 'apk',
+        onProgress: onProgress,
+        isCancelled: isCancelled,
+      );
+
+  /// Windows'ta indirilen `.zip` paketini arka planda uygulama klasörünün üzerine
+  /// açıp `stok_takip.exe`'yi otomatik yeniden başlatan güncelleyici scripti çalıştırır.
+  static Future<void> applyWindowsZipUpdateAndRestart(File zipFile) async {
+    final exePath = Platform.resolvedExecutable;
+    final appDir = p.dirname(exePath);
+
+    // Hedef klasörde yazma izni olduğunu doğrula (ör. salt okunur Program Files uyarısı).
+    final probe = File(p.join(appDir, '.stok_takip_update_probe'));
+    try {
+      await probe.writeAsString('ok', flush: true);
+      await probe.delete();
+    } catch (_) {
+      throw StateError(
+        'Uygulama klasörüne yazma izni yok ($appDir). '
+        'Lütfen güncellemeyi tarayıcıdan indirip elle çıkarın.',
+      );
+    }
+
+    final tempDir = await getTemporaryDirectory();
+    final stamp = DateTime.now().millisecondsSinceEpoch;
+    final extractDir = p.join(tempDir.path, 'stok_takip_extract_$stamp');
+    final scriptPath = p.join(tempDir.path, 'stok_takip_update_$stamp.ps1');
+
+    String psEscape(String s) => s.replaceAll("'", "''");
+    final script = '''
+\$ErrorActionPreference = 'Stop'
+\$parentPid = $pid
+\$zipPath = '${psEscape(zipFile.path)}'
+\$extractDir = '${psEscape(extractDir)}'
+\$appDir = '${psEscape(appDir)}'
+\$exePath = '${psEscape(exePath)}'
+try {
+  Wait-Process -Id \$parentPid -Timeout 15 -ErrorAction SilentlyContinue
+} catch {}
+Start-Sleep -Milliseconds 600
+if (Test-Path \$extractDir) { Remove-Item \$extractDir -Recurse -Force }
+Expand-Archive -Path \$zipPath -DestinationPath \$extractDir -Force
+Copy-Item -Path (Join-Path \$extractDir '*') -Destination \$appDir -Recurse -Force
+Remove-Item \$extractDir -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item \$zipPath -Force -ErrorAction SilentlyContinue
+Start-Process -FilePath \$exePath -WorkingDirectory \$appDir
+''';
+
+    await File(scriptPath).writeAsString(script, flush: true);
+    await Process.start(
+      'powershell',
+      [
+        '-NoProfile',
+        '-WindowStyle',
+        'Hidden',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        scriptPath,
+      ],
+      mode: ProcessStartMode.detached,
+    );
+    exit(0);
   }
 }
 
@@ -368,8 +451,15 @@ Future<void> showUpdateDialog(
     final isAndroidApk = !kIsWeb &&
         Platform.isAndroid &&
         info.downloadUrl.toLowerCase().endsWith('.apk');
-    if (isAndroidApk) {
-      await _showInAppDownloadDialog(context, info);
+    final isWindowsZip = !kIsWeb &&
+        Platform.isWindows &&
+        (info.windowsDownloadUrl?.toLowerCase().endsWith('.zip') ?? false);
+    if (isAndroidApk || isWindowsZip) {
+      await _showInAppDownloadDialog(
+        context,
+        info,
+        isWindowsZip: isWindowsZip,
+      );
     } else {
       final targetUrl = (!kIsWeb && Platform.isWindows)
           ? (info.windowsDownloadUrl ?? info.releaseUrl)
@@ -387,9 +477,14 @@ Future<void> showUpdateDialog(
   }
 }
 
-Future<void> _showInAppDownloadDialog(BuildContext context, UpdateInfo info) async {
+Future<void> _showInAppDownloadDialog(
+  BuildContext context,
+  UpdateInfo info, {
+  required bool isWindowsZip,
+}) async {
   var cancelled = false;
   var started = false;
+  var applying = false;
   var received = 0;
   var total = -1;
   String? errorMsg;
@@ -405,9 +500,10 @@ Future<void> _showInAppDownloadDialog(BuildContext context, UpdateInfo info) asy
           started = true;
           Future<void>(() async {
             try {
-              final file = await UpdateChecker.downloadApk(
-                url: info.downloadUrl,
+              final file = await UpdateChecker.downloadUpdateFile(
+                url: isWindowsZip ? info.windowsDownloadUrl! : info.downloadUrl,
                 tagName: info.tagName,
+                extension: isWindowsZip ? 'zip' : 'apk',
                 isCancelled: () => cancelled,
                 onProgress: (r, t) {
                   if (!ctx.mounted || cancelled) return;
@@ -419,19 +515,27 @@ Future<void> _showInAppDownloadDialog(BuildContext context, UpdateInfo info) asy
               );
               if (!ctx.mounted) return;
               if (file == null) return;
-              Navigator.pop(ctx);
-              final openRes = await OpenFilex.open(
-                file.path,
-                type: 'application/vnd.android.package-archive',
-              );
-              if (openRes.type != ResultType.done && context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Kurulum başlatılamadı: ${openRes.message}')),
+              if (isWindowsZip) {
+                setDialogState(() => applying = true);
+                await UpdateChecker.applyWindowsZipUpdateAndRestart(file);
+              } else {
+                Navigator.pop(ctx);
+                final openRes = await OpenFilex.open(
+                  file.path,
+                  type: 'application/vnd.android.package-archive',
                 );
+                if (openRes.type != ResultType.done && context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Kurulum başlatılamadı: ${openRes.message}')),
+                  );
+                }
               }
             } catch (e) {
               if (!ctx.mounted) return;
-              setDialogState(() => errorMsg = '$e');
+              setDialogState(() {
+                applying = false;
+                errorMsg = '$e';
+              });
             }
           });
         }
@@ -440,25 +544,34 @@ Future<void> _showInAppDownloadDialog(BuildContext context, UpdateInfo info) asy
         final pctText = progress != null ? '%${(progress * 100).round()}' : '';
 
         return AlertDialog(
-          title: Text(errorMsg == null ? 'Güncelleme İndiriliyor' : 'İndirme Hatası'),
+          title: Text(
+            errorMsg != null
+                ? 'İndirme Hatası'
+                : (applying ? 'Güncelleme Uygulanıyor' : 'Güncelleme İndiriliyor'),
+          ),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (errorMsg == null) ...[
-                Text('${info.tagName} indiriliyor... $pctText'),
-                const SizedBox(height: 12),
-                LinearProgressIndicator(value: progress),
-                const SizedBox(height: 8),
                 Text(
-                  total > 0
-                      ? '${fmtMb(received)} MB / ${fmtMb(total)} MB'
-                      : '${fmtMb(received)} MB indirildi',
-                  style: Theme.of(ctx).textTheme.bodySmall,
+                  applying
+                      ? '${info.tagName} kuruluyor, uygulama otomatik yeniden başlatılacak...'
+                      : '${info.tagName} indiriliyor... $pctText',
                 ),
+                const SizedBox(height: 12),
+                LinearProgressIndicator(value: applying ? null : progress),
+                const SizedBox(height: 8),
+                if (!applying)
+                  Text(
+                    total > 0
+                        ? '${fmtMb(received)} MB / ${fmtMb(total)} MB'
+                        : '${fmtMb(received)} MB indirildi',
+                    style: Theme.of(ctx).textTheme.bodySmall,
+                  ),
               ] else ...[
                 Text(
-                  'Uygulama içi indirme tamamlanamadı:\n$errorMsg',
+                  'Uygulama içi güncelleme tamamlanamadı:\n$errorMsg',
                   style: Theme.of(ctx).textTheme.bodySmall,
                 ),
               ],
@@ -480,7 +593,7 @@ Future<void> _showInAppDownloadDialog(BuildContext context, UpdateInfo info) asy
                 },
                 child: const Text('Tarayıcıda Aç'),
               ),
-            ] else
+            ] else if (!applying)
               TextButton(
                 onPressed: () {
                   cancelled = true;

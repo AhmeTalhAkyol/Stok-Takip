@@ -43,6 +43,11 @@ void main() {
             'browser_download_url':
                 'https://github.com/AhmeTalhAkyol/Stok-Takip/releases/download/v0.9.9/Stok-Takip-v0.9.9.apk',
           },
+          {
+            'name': 'Stok-Takip-v0.9.9-Windows.zip',
+            'browser_download_url':
+                'https://github.com/AhmeTalhAkyol/Stok-Takip/releases/download/v0.9.9/Stok-Takip-v0.9.9-Windows.zip',
+          },
         ],
       },
       {
@@ -61,6 +66,7 @@ void main() {
     expect(info!.tagName, 'v0.9.9');
     expect(info.isPrerelease, isTrue);
     expect(info.downloadUrl, endsWith('Stok-Takip-v0.9.9.apk'));
+    expect(info.windowsDownloadUrl, endsWith('Stok-Takip-v0.9.9-Windows.zip'));
     expect(info.notes, contains('Rapor paylasma'));
 
     // Kurulu surum zaten 0.9.9 ise null donmeli
