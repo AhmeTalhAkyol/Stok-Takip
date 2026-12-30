@@ -22,18 +22,18 @@ Perakende işletmeler, aktarlar ve marketler için geliştirilmiş **çevrim dı
   - Özelleştirilebilir gün sonu kesim saati (varsayılan `22:00`) veya manuel **"Şimdi Gün Sonu Kapat"**, günlük / 7 günlük / aylık satış, ürün bazında kg/adet, **Giderler & Masraflar** (kira, maaş, elektrik, yemek, günlük ihtiyaç vb.), giderler sonrası **ay sonu net kâr** raporları ve **tek tıkla WhatsApp / metin paylaşımı**.
 - **Mal Kabul, SKT & Fiş/Fatura Yönetimi**
   - Adetli ve kiloluk (terazi) ürünlerde mal kabul, otomatik taslak kaydetme (uygulama kapansa bile kaybolmaz), fiş dip toplamı doğrulama ve tek SQLite transaction ile atomik stok artışı.
-  - **Fiş/fatura fotoğrafı** ekleme (Supabase Storage senkronizasyonlu), onaylanan fiş/fatura başlık ve satır düzeltme, **Admin fiş/fatura silme** (stokları otomatik geri düşerek), aylık filtreleme ve **Tedarikçi Özeti**.
+  - **Fiş/fatura fotoğrafı** ekleme (PNG/WebP/JPEG format tespiti, masaüstünde otomatik boyut küçültme + `AppData/receipt_photos` depolama ve Supabase Storage senkronizasyonu), onaylanan fiş/fatura başlık ve satır düzeltme, **Admin fiş/fatura silme** (stokları otomatik geri düşerek), aylık filtreleme ve **Tedarikçi Özeti**.
   - **SKT (Son Kullanma Tarihi) takibi**, yaklaşan/geçmiş SKT uyarıları, düşen/biten stok filtresi ve **Stok Düzeltme Geçmişi** (sayım/fire).
 - **Evrensel Excel / CSV İçe Aktarma & Tam JSON Yedekleme**
   - Çok sayfalı, çok satırlı başlıklı ve tekrar eden ara başlıklı marka/tedarikçi `.xlsx` ve `.csv` fiyat listelerini otomatik tanır.
-  - Etkileşimli **Sütun Eşleştirme & Önizleme** ekranı, KDV dahil/hariç otomatik dönüştürme, Türkçe Excel uyumlu UTF-8 BOM CSV dışa aktarma ve tam veritabanı (ürünler, fiş/fatura, satışlar ve giderler dahil) JSON yedekleme/geri yükleme.
+  - Etkileşimli **Sütun Eşleştirme & Önizleme** ekranı, KDV dahil/hariç otomatik dönüştürme, Türkçe Excel uyumlu UTF-8 BOM CSV dışa aktarma ve tam veritabanı (ürünler, fiş/fatura, satışlar ve giderler dahil) JSON yedekleme/geri yükleme (geri yükleme sonrası otomatik bulut senkronizasyonu).
 - **Çoklu Cihaz Uyumlu Supabase Senkronizasyonu**
   - Çakışmasız trigger tabanlı stok modeli (`stock_entries`, `sale_items`, `stock_adjustments` üzerinden atomik artırım/azaltım) ve kirli kayıt (`is_dirty`) çakışma koruması.
   - `Range` başlığıyla 1000+ satır sayfalama ve 500'lü paket gönderimi, otomatik arka plan eşitleme, buluttan silinen ürünlerin diğer cihazlardan otomatik temizlenmesi, çakışmasız barkod değişikliği senkronu ve API üzerinden silme/truncate koruması.
 - **Arayüz, Roller & Güncelleme**
   - **Supabase Auth, RLS & Rol Bazlı Erişim (`pending` / `cashier` / `admin` / `owner`):** E-postasız kullanıcı adı + şifre ile giriş/kayıt, yeni hesaplar için yönetici onay ekranı (`PendingApprovalScreen`) ve uygulama içi **Kullanıcılar & Roller** yönetim ekranı. Kasiyer modunda alış fiyatları, kâr marjları, net kâr, mal kabul, ürün ekleme/düzenleme ve yönetim araçları hem arayüzde hem de PostgreSQL RLS politikalarıyla sınırlandırılır; satış, gün sonu özeti ve kısmi/tam iade açıktır. Supabase yapılandırılmamışsa uygulama tam yetkili çevrim dışı modda çalışır.
   - Material 3, açık / karanlık / sistem teması, Android telefon, tablet ve **Windows masaüstü (`.exe`)** uyumlu düzen (`sqflite_common_ffi` yerel veritabanı + USB/Bluetooth barkod okuyucu).
-  - **Uygulama İçi Güncelleme Bildirimi:** Public `Stok-Takip-Releases` GitHub Releases üzerinden yeni sürüm kontrolü; hem Android'de (`.apk`) hem Windows'ta (`.zip`) tek tıkla uygulama içi indirme, otomatik kurulum/yeniden başlatma ve geçici dosya temizliği.
+  - **Uygulama İçi Otomatik Güncelleme:** Public `Stok-Takip-Releases` GitHub Releases üzerinden yeni sürüm kontrolü ve ana ekran üst çubuğunda tek tıkla **Güncelle** butonu; Android'de (`.apk`) ve Windows'ta (`.zip`, Türkçe/özel karakterli yol ve otomatik UAC yönetici izni destekli) tek tıkla indirme, otomatik kurulum/yeniden başlatma ve geçici dosya temizliği.
 
 ## Kurulum & Çalıştırma
 
