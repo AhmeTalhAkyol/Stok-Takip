@@ -5,10 +5,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:stok_takip/core/role_controller.dart';
 import 'package:stok_takip/data/app_database.dart';
 import 'package:stok_takip/data/product_repository.dart';
 import 'package:stok_takip/data/product_transfer_service.dart';
 import 'package:stok_takip/data/receipt_repository.dart';
+import 'package:stok_takip/data/supabase_auth_service.dart';
 import 'package:stok_takip/data/supabase_sync_service.dart';
 import 'package:stok_takip/domain/models.dart';
 
@@ -746,5 +748,119 @@ void main() {
     final sync = SupabaseSyncService(db, client: mockClient);
     await sync.syncAll(const SupabaseConfig(url: 'https://demo.supabase.co', anonKey: 'anon-123'));
     expect(sync.lastSyncError, isNull);
+  });
+
+  test('kasiyer senkronundan sonra admin girisi/yukseltmesi sahte opening stok duzeltmesi uretmez',
+      () async {
+    var currentRole = 'cashier';
+    var remoteStock = 50;
+    final postedAdjustments = <Map<String, dynamic>>[];
+
+    final mockClient = MockClient((request) async {
+      if (request.url.path.endsWith('/auth/v1/token')) {
+        return http.Response(
+          jsonEncode({
+            'access_token': 'jwt-token',
+            'refresh_token': 'ref-token',
+            'expires_in': 3600,
+            'user': {'id': 'uid-1'},
+          }),
+          200,
+        );
+      }
+      if (request.url.path.endsWith('/rest/v1/user_roles')) {
+        return http.Response(jsonEncode([{'role': currentRole}]), 200);
+      }
+      if (request.method == 'POST') {
+        if (request.url.path.endsWith('/stock_adjustments')) {
+          final rows = (jsonDecode(request.body) as List).cast<Map<String, dynamic>>();
+          postedAdjustments.addAll(rows);
+          for (final r in rows) {
+            remoteStock += (r['delta'] as num).toInt();
+          }
+        }
+        return http.Response('', 201);
+      }
+      if (request.method == 'GET' && request.url.path.endsWith('/products')) {
+        return http.Response(
+          jsonEncode([
+            {
+              'barcode': '8690001234567',
+              'name': 'Zeytinyagi',
+              'selling_price_kurus': 25000,
+              'purchase_price_kurus': 18000,
+              'current_stock': remoteStock,
+              'pack_size': null,
+              'vat_rate': 1,
+              'is_weighted': false,
+              'is_active': true,
+              'updated_at': '2026-12-25T10:00:00Z',
+            },
+          ]),
+          200,
+        );
+      }
+      if (request.method == 'GET' && request.url.path.endsWith('/receipts')) {
+        return http.Response(
+          jsonEncode([
+            {
+              'id': '11111111-1111-4111-8111-111111111111',
+              'supplier_name': 'Tedarikci',
+              'receipt_no': 'F-1',
+              'receipt_date': '2026-12-25T09:00:00Z',
+              'total_amount_kurus': 900000,
+              'doc_type': 'receipt',
+              'photo_url': null,
+              'is_deleted': false,
+            },
+          ]),
+          200,
+        );
+      }
+      if (request.method == 'GET' && request.url.path.endsWith('/stock_entries')) {
+        return http.Response(
+          jsonEncode([
+            {
+              'id': '22222222-2222-4222-8222-222222222222',
+              'receipt_id': '11111111-1111-4111-8111-111111111111',
+              'barcode': '8690001234567',
+              'quantity': 50,
+              'unit_purchase_price_kurus': 18000,
+              'vat_rate': 1,
+              'expiry_date': null,
+            },
+          ]),
+          200,
+        );
+      }
+      return http.Response(jsonEncode([]), 200);
+    });
+
+    final roleCtrl = RoleController();
+    final auth = SupabaseAuthService(db, roleController: roleCtrl, client: mockClient);
+    final sync = SupabaseSyncService(db, client: mockClient, authService: auth);
+    const cfg = SupabaseConfig(url: 'https://demo.supabase.co', anonKey: 'anon-123');
+
+    // 1) Kasiyer olarak giris yapip senkronize et: urunler (stok=50) gelir, stock_entries gelmez.
+    await auth.signIn(cfg, username: 'kasa1', password: 'password123');
+    await sync.syncAll(cfg);
+    expect((await products.getByBarcode('8690001234567'))!.currentStock, 50);
+    expect((await db.db.query('stock_entries')).isEmpty, isTrue);
+
+    // 2) Kullanici admin'e yukseltilir (veya ayni cihazda admin girer) ve sync oncesi urun adini duzenler.
+    currentRole = 'admin';
+    await products.update(const Product(
+      barcode: '8690001234567',
+      name: 'Zeytinyagi 1L',
+      sellingPriceKurus: 25000,
+      purchasePriceKurus: 18000,
+    ));
+
+    // 3) Admin senkronu calistiginda sahte +50 opening adjustment uretilmemeli, stok 50 kalmali!
+    await sync.syncAll(cfg);
+    expect(postedAdjustments, isEmpty);
+    expect(remoteStock, 50);
+    expect((await products.getByBarcode('8690001234567'))!.currentStock, 50);
+    expect((await db.db.query('stock_entries')).length, 1);
   });
 }

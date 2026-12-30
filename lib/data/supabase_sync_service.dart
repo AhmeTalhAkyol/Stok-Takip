@@ -108,6 +108,7 @@ class SupabaseSyncService extends ChangeNotifier {
   final http.Client _client;
   final SupabaseAuthService? _authService;
   static const _configKey = 'supabase_sync_config';
+  static const _lastPullScopeKey = 'supabase_last_pull_scope';
 
   bool _syncing = false;
   bool get isSyncing => _syncing;
@@ -118,35 +119,48 @@ class SupabaseSyncService extends ChangeNotifier {
   String? _lastSyncError;
   String? get lastSyncError => _lastSyncError;
 
+  SupabaseConfig? _cachedConfig;
+  SupabaseConfig? get cachedConfig => _cachedConfig;
+
+  int _configRevision = 0;
+  int get configRevision => _configRevision;
+
   Future<SupabaseConfig> loadConfig() async {
     final rows = await _appDb.db.query('app_state', where: 'key = ?', whereArgs: [_configKey]);
     if (rows.isEmpty) {
-      return const SupabaseConfig(
+      const cfg = SupabaseConfig(
         url: SupabaseConfig.defaultUrl,
         anonKey: SupabaseConfig.defaultAnonKey,
         autoSync: true,
       );
+      _cachedConfig = cfg;
+      return cfg;
     }
     try {
       final cfg = SupabaseConfig.fromJson(
         jsonDecode(rows.first['value'] as String) as Map<String, dynamic>,
       );
       if (!cfg.isConfigured && SupabaseConfig.defaultUrl.isNotEmpty) {
-        return SupabaseConfig(
+        final fallback = SupabaseConfig(
           url: SupabaseConfig.defaultUrl,
           anonKey: SupabaseConfig.defaultAnonKey,
           autoSync: cfg.autoSync,
           lastSyncedAt: cfg.lastSyncedAt,
         );
+        _cachedConfig = fallback;
+        return fallback;
       }
       _lastSyncedAt = cfg.lastSyncedAt;
+      _cachedConfig = cfg;
       return cfg;
     } catch (_) {
-      return const SupabaseConfig(
+      const cfg = SupabaseConfig(
         url: SupabaseConfig.defaultUrl,
         anonKey: SupabaseConfig.defaultAnonKey,
         autoSync: true,
       );
+      _cachedConfig = cfg;
+      return cfg;
     }
   }
 
@@ -156,7 +170,26 @@ class SupabaseSyncService extends ChangeNotifier {
       [_configKey, jsonEncode(config.toJson())],
     );
     _lastSyncedAt = config.lastSyncedAt;
+    _cachedConfig = config;
+    _configRevision++;
     notifyListeners();
+  }
+
+  Future<String?> _loadLastPullScope() async {
+    final rows = await _appDb.db.query(
+      'app_state',
+      columns: ['value'],
+      where: 'key = ?',
+      whereArgs: [_lastPullScopeKey],
+    );
+    return rows.isEmpty ? null : rows.first['value'] as String;
+  }
+
+  Future<void> _saveLastPullScope(String scope) async {
+    await _appDb.db.rawInsert(
+      'INSERT OR REPLACE INTO app_state(key, value) VALUES(?, ?)',
+      [_lastPullScopeKey, scope],
+    );
   }
 
   Map<String, String> _headers(
@@ -321,7 +354,14 @@ class SupabaseSyncService extends ChangeNotifier {
   /// Fiş/satış/düzeltme hareketleriyle açıklanamayan yerel açılış stoklarını
   /// (ör. senkronizasyon öncesi veya eski içe aktarmalardan kalan stoklar)
   /// tek seferlik `stock_adjustments` satırına dönüştürür; böylece bulut sync'te kaybolmaz.
+  ///
+  /// ÖNEMLİ: Kasiyer pull'ı `stock_entries` / `stock_adjustments` çekmediği için
+  /// son pull kapsamı `'cashier'` ise veya ürün buluttan temiz çekildiyse
+  /// (`is_dirty = 0 AND updated_at IS NOT NULL`) sahte açılış stoğu üretilmez.
   Future<void> _reconcileOrphanLocalStock() async {
+    if (await _loadLastPullScope() == 'cashier') {
+      return;
+    }
     final rows = await _appDb.db.rawQuery('''
       SELECT
         p.barcode,
@@ -330,6 +370,7 @@ class SupabaseSyncService extends ChangeNotifier {
         COALESCE((SELECT SUM(si.quantity - COALESCE(si.returned_quantity, 0)) FROM sale_items si JOIN sales s ON s.id = si.sale_id WHERE si.barcode = p.barcode AND COALESCE(s.is_cancelled, 0) = 0), 0) AS out_qty,
         COALESCE((SELECT SUM(sa.delta) FROM stock_adjustments sa WHERE sa.barcode = p.barcode), 0) AS adj_qty
       FROM products p
+      WHERE p.is_dirty = 1 OR p.updated_at IS NULL
     ''');
     const uuid = Uuid();
     final nowIso = TrustedClock.now().toIso8601String();
@@ -1098,6 +1139,8 @@ class SupabaseSyncService extends ChangeNotifier {
         }
       }
     });
+
+    await _saveLastPullScope(isAdmin ? 'admin' : 'cashier');
 
     return (products.length, receipts.length, entries.length, sales.length);
   }

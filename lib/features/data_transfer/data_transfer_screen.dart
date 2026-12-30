@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../../core/money.dart';
 import '../../core/trusted_clock.dart';
 import '../../data/product_transfer_service.dart';
+import '../../data/supabase_auth_service.dart';
 import '../../data/supabase_sync_service.dart';
 
 /// Toplu ürün yükleme (CSV/Excel), dışa aktarma ve tam JSON yedekleme ekranı.
@@ -54,13 +55,27 @@ class _DataTransferScreenState extends State<DataTransferScreen> {
         lastSyncedAt: _lastSyncedAt,
       );
 
+  SupabaseAuthService? _tryReadAuth() {
+    try {
+      return context.read<SupabaseAuthService>();
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _testSupabase() async {
     if (_busy) return;
     final sync = context.read<SupabaseSyncService>();
+    final auth = _tryReadAuth();
     final cfg = _currentSupabaseConfig();
     setState(() => _busy = true);
     try {
       await sync.saveConfig(cfg);
+      if (cfg.isConfigured && auth != null && !auth.isSignedIn) {
+        _showSnack('Supabase ayarları kaydedildi. Devam etmek için giriş yapın.');
+        if (mounted) Navigator.of(context).popUntil((r) => r.isFirst);
+        return;
+      }
       await sync.testConnection(cfg);
       _showSnack('Supabase bağlantısı başarılı!');
     } catch (e) {
@@ -73,10 +88,16 @@ class _DataTransferScreenState extends State<DataTransferScreen> {
   Future<void> _syncSupabase({bool pullOnly = false}) async {
     if (_busy) return;
     final sync = context.read<SupabaseSyncService>();
+    final auth = _tryReadAuth();
     final cfg = _currentSupabaseConfig();
     setState(() => _busy = true);
     try {
       await sync.saveConfig(cfg);
+      if (cfg.isConfigured && auth != null && !auth.isSignedIn) {
+        _showSnack('Supabase ayarları kaydedildi. Devam etmek için giriş yapın.');
+        if (mounted) Navigator.of(context).popUntil((r) => r.isFirst);
+        return;
+      }
       final r = pullOnly ? await sync.pullOnly(cfg) : await sync.syncAll(cfg);
       await _loadSupabaseConfig();
       _showSnack(

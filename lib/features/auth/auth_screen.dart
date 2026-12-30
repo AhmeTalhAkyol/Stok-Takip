@@ -9,7 +9,9 @@ import '../home_screen.dart';
 /// Supabase yapılandırılmışsa kullanıcı oturumunu ve rol onayını denetler.
 /// Supabase yapılandırılmamışsa (tamamen çevrim dışı mod) doğrudan ana ekrana geçer.
 class AuthGate extends StatefulWidget {
-  const AuthGate({super.key});
+  const AuthGate({super.key, this.authenticatedBuilder});
+
+  final WidgetBuilder? authenticatedBuilder;
 
   @override
   State<AuthGate> createState() => _AuthGateState();
@@ -28,8 +30,11 @@ class _AuthGateState extends State<AuthGate> {
   Future<void> _loadConfig() async {
     final cfg = await context.read<SupabaseSyncService>().loadConfig();
     if (!mounted) return;
+    final auth = context.read<SupabaseAuthService>();
     if (!cfg.isConfigured) {
       context.read<RoleController>().setSessionRole(UserRole.admin);
+    } else if (!auth.isSignedIn) {
+      context.read<RoleController>().clear();
     }
     setState(() {
       _config = cfg;
@@ -39,24 +44,40 @@ class _AuthGateState extends State<AuthGate> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loadingConfig) {
+    // Veri Aktarımı ekranından Supabase URL/Key kaydedildiğinde anında tepki ver.
+    context.select<SupabaseSyncService, int>((s) => s.configRevision);
+    final cfg = context.read<SupabaseSyncService>().cachedConfig ?? _config;
+
+    if (_loadingConfig || cfg == null) {
       return const Scaffold(
         body: Center(child: CircularProgressIndicator()),
       );
     }
-    final cfg = _config!;
-    if (!cfg.isConfigured) {
-      return const HomeScreen();
-    }
 
     final auth = context.watch<SupabaseAuthService>();
+    final roleCtrl = context.read<RoleController>();
+
+    if (!cfg.isConfigured) {
+      if (!auth.isSignedIn && !roleCtrl.isAdmin) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) context.read<RoleController>().setSessionRole(UserRole.admin);
+        });
+      }
+      return widget.authenticatedBuilder?.call(context) ?? const HomeScreen();
+    }
+
     if (!auth.isSignedIn) {
+      if (roleCtrl.isApproved) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) context.read<RoleController>().clear();
+        });
+      }
       return LoginScreen(config: cfg);
     }
     if (!auth.currentRole.isApproved) {
       return PendingApprovalScreen(config: cfg);
     }
-    return const HomeScreen();
+    return widget.authenticatedBuilder?.call(context) ?? const HomeScreen();
   }
 }
 

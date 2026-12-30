@@ -1,14 +1,25 @@
 import 'dart:convert';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:provider/provider.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:stok_takip/core/day_cutoff_store.dart';
 import 'package:stok_takip/core/role_controller.dart';
+import 'package:stok_takip/core/theme_controller.dart';
 import 'package:stok_takip/data/app_database.dart';
+import 'package:stok_takip/data/draft_store.dart';
+import 'package:stok_takip/data/expense_repository.dart';
+import 'package:stok_takip/data/product_repository.dart';
+import 'package:stok_takip/data/product_transfer_service.dart';
+import 'package:stok_takip/data/receipt_repository.dart';
+import 'package:stok_takip/data/sale_repository.dart';
 import 'package:stok_takip/data/supabase_auth_service.dart';
 import 'package:stok_takip/data/supabase_sync_service.dart';
 import 'package:stok_takip/domain/models.dart';
+import 'package:stok_takip/features/auth/auth_screen.dart';
 import 'package:stok_takip/features/sales/sales_report_formatter.dart';
 
 void main() {
@@ -132,5 +143,61 @@ void main() {
 
     expect(cashierText, isNot(contains('Tahmini Net Kâr')));
     expect(adminText, contains('Tahmini Net Kâr'));
+  });
+
+  testWidgets('AuthGate cevrim disi moddan Supabase yapilandirilinca LoginScreen acar',
+      (tester) async {
+    final db = (await tester.runAsync(() => AppDatabase.open(path: inMemoryDatabasePath)))!;
+    addTearDown(() => tester.runAsync(db.close));
+
+    final themeCtrl = ThemeController(db);
+    final roleCtrl = RoleController();
+    final auth = SupabaseAuthService(db, roleController: roleCtrl);
+    final sync = SupabaseSyncService(db, authService: auth);
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          Provider<AppDatabase>.value(value: db),
+          ChangeNotifierProvider<ThemeController>.value(value: themeCtrl),
+          ChangeNotifierProvider<RoleController>.value(value: roleCtrl),
+          ChangeNotifierProvider<SupabaseAuthService>.value(value: auth),
+          Provider(create: (_) => ProductRepository(db)),
+          Provider(create: (_) => ReceiptRepository(db)),
+          Provider(create: (_) => SaleRepository(db)),
+          Provider(create: (_) => ExpenseRepository(db)),
+          Provider(create: (_) => DayCutoffStore(db)),
+          Provider(create: (_) => DraftStore(db)),
+          Provider(create: (_) => ProductTransferService(db)),
+          ChangeNotifierProvider<SupabaseSyncService>.value(value: sync),
+        ],
+        child: MaterialApp(
+          home: AuthGate(
+            authenticatedBuilder: (_) => const Scaffold(body: Text('HOME_OK')),
+          ),
+        ),
+      ),
+    );
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pump();
+    await tester.pump();
+
+    // Baslangicta Supabase ayarli degil -> cevrim disi admin modu (LoginScreen yok)
+    expect(find.text('HOME_OK'), findsOneWidget);
+    expect(find.byType(LoginScreen), findsNothing);
+    expect(roleCtrl.isAdmin, isTrue);
+
+    // Sonradan Supabase ayari kaydedildiginde AuthGate aninda LoginScreen'e gecmeli
+    await tester.runAsync(
+      () => sync.saveConfig(const SupabaseConfig(
+        url: 'https://demo.supabase.co',
+        anonKey: 'anon-123',
+      )),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byType(LoginScreen), findsOneWidget);
+    expect(roleCtrl.isApproved, isFalse);
   });
 }
