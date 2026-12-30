@@ -13,8 +13,9 @@ import 'data/product_repository.dart';
 import 'data/product_transfer_service.dart';
 import 'data/receipt_repository.dart';
 import 'data/sale_repository.dart';
+import 'data/supabase_auth_service.dart';
 import 'data/supabase_sync_service.dart';
-import 'features/home_screen.dart';
+import 'features/auth/auth_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -22,12 +23,14 @@ Future<void> main() async {
   await TrustedClock.loadSavedOffset(db);
   final themeController = ThemeController(db);
   await themeController.load();
-  final roleController = RoleController(db);
-  await roleController.load();
+  final roleController = RoleController();
+  final authService = SupabaseAuthService(db, roleController: roleController);
+  await authService.load();
   runApp(StokTakipApp(
     db: db,
     themeController: themeController,
     roleController: roleController,
+    authService: authService,
   ));
 }
 
@@ -37,11 +40,13 @@ class StokTakipApp extends StatelessWidget {
     required this.db,
     required this.themeController,
     required this.roleController,
+    required this.authService,
   });
 
   final AppDatabase db;
   final ThemeController themeController;
   final RoleController roleController;
+  final SupabaseAuthService authService;
 
   @override
   Widget build(BuildContext context) {
@@ -50,6 +55,7 @@ class StokTakipApp extends StatelessWidget {
         Provider<AppDatabase>.value(value: db),
         ChangeNotifierProvider<ThemeController>.value(value: themeController),
         ChangeNotifierProvider<RoleController>.value(value: roleController),
+        ChangeNotifierProvider<SupabaseAuthService>.value(value: authService),
         Provider(create: (_) => ProductRepository(db)),
         Provider(create: (_) => ReceiptRepository(db)),
         Provider(create: (_) => SaleRepository(db)),
@@ -57,7 +63,9 @@ class StokTakipApp extends StatelessWidget {
         Provider(create: (_) => DayCutoffStore(db)),
         Provider(create: (_) => DraftStore(db)),
         Provider(create: (_) => ProductTransferService(db)),
-        ChangeNotifierProvider(create: (_) => SupabaseSyncService(db)),
+        ChangeNotifierProvider(
+          create: (_) => SupabaseSyncService(db, authService: authService),
+        ),
       ],
       child: Builder(
         builder: (context) {
@@ -79,7 +87,7 @@ class StokTakipApp extends StatelessWidget {
             locale: const Locale('tr', 'TR'),
             supportedLocales: const [Locale('tr', 'TR')],
             localizationsDelegates: GlobalMaterialLocalizations.delegates,
-            home: const HomeScreen(),
+            home: const AuthGate(),
           );
         },
       ),

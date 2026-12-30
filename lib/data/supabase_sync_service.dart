@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 
 import '../core/trusted_clock.dart';
 import 'app_database.dart';
+import 'supabase_auth_service.dart';
 
 class SupabaseConfig {
   /// APK derlenirken `--dart-define=SUPABASE_URL=...` ve `--dart-define=SUPABASE_ANON_KEY=...`
@@ -96,10 +97,16 @@ class SyncResult {
 ///   Supabase tarafındaki trigger her benzersiz `stock_entries` satırını stoğa tam bir kez ekler.
 /// - Ardından güncel `products.current_stock`, `receipts` ve `stock_entries` geri çekilir.
 class SupabaseSyncService extends ChangeNotifier {
-  SupabaseSyncService(this._appDb, {http.Client? client}) : _client = client ?? http.Client();
+  SupabaseSyncService(
+    this._appDb, {
+    http.Client? client,
+    SupabaseAuthService? authService,
+  })  : _client = client ?? http.Client(),
+        _authService = authService;
 
   final AppDatabase _appDb;
   final http.Client _client;
+  final SupabaseAuthService? _authService;
   static const _configKey = 'supabase_sync_config';
 
   bool _syncing = false;
@@ -154,12 +161,13 @@ class SupabaseSyncService extends ChangeNotifier {
 
   Map<String, String> _headers(
     SupabaseConfig config, {
+    String? accessToken,
     String? prefer,
     String? range,
   }) =>
       {
         'apikey': config.anonKey.trim(),
-        'Authorization': 'Bearer ${config.anonKey.trim()}',
+        'Authorization': 'Bearer ${(accessToken ?? config.anonKey).trim()}',
         'Content-Type': 'application/json',
         'Prefer': ?prefer,
         if (range != null) ...{
@@ -168,25 +176,39 @@ class SupabaseSyncService extends ChangeNotifier {
         },
       };
 
+  Future<String?> _resolveAccessToken(SupabaseConfig config) async {
+    final auth = _authService;
+    if (auth == null) return null;
+    final token = await auth.getValidAccessToken(config);
+    if (token == null) {
+      throw StateError('Bulut senkronizasyonu için giriş yapmalısınız.');
+    }
+    return token;
+  }
+
   /// Supabase bağlantısının ve `products` tablosunun erişilebilir olduğunu doğrular.
   Future<void> testConnection(SupabaseConfig config) async {
     if (!config.isConfigured) {
       throw StateError('Supabase URL ve Anon Key girilmelidir.');
     }
+    final token = await _resolveAccessToken(config);
     final uri = Uri.parse('${config.normalizedUrl}/rest/v1/products?select=barcode&limit=1');
-    final resp = await _client.get(uri, headers: _headers(config));
+    final resp = await _client.get(uri, headers: _headers(config, accessToken: token));
     await TrustedClock.syncFromHttpDate(resp.headers['date'], appDb: _appDb);
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       throw StateError('Bağlantı hatası (${resp.statusCode}): ${resp.body}');
     }
   }
 
-  /// Arka plan otomatik senkronizasyonu: yapılandırılmamışsa, kapalıysa veya internet yoksa
-  /// sessizce atlanır ve uygulamayı hiç bloklamaz.
+  /// Arka plan otomatik senkronizasyonu: yapılandırılmamışsa, kapalıysa, giriş yapılmamışsa
+  /// veya internet yoksa sessizce atlanır ve uygulamayı hiç bloklamaz.
   Future<SyncResult?> tryAutoSync() async {
     if (_syncing) return null;
     final config = await loadConfig();
     if (!config.isConfigured || !config.autoSync) return null;
+    if (_authService != null && (!_authService.isSignedIn || !_authService.currentRole.isApproved)) {
+      return null;
+    }
     try {
       return await syncAll(config);
     } catch (e) {
@@ -202,6 +224,9 @@ class SupabaseSyncService extends ChangeNotifier {
     if (_syncing) return null;
     final config = await loadConfig();
     if (!config.isConfigured) return null;
+    if (_authService != null && (!_authService.isSignedIn || !_authService.currentRole.isApproved)) {
+      return null;
+    }
     try {
       return await syncAll(config);
     } catch (e) {
@@ -223,8 +248,16 @@ class SupabaseSyncService extends ChangeNotifier {
     _syncing = true;
     notifyListeners();
     try {
-      final pushed = await _push(config);
-      final pulled = await _pull(config);
+      final token = await _resolveAccessToken(config);
+      if (_authService != null) {
+        final role = await _authService.refreshMyRole(config);
+        if (role != null && !role.isApproved) {
+          throw StateError('Hesabınız henüz onaylanmamış.');
+        }
+      }
+      final isAdmin = _authService == null || _authService.currentRole.isAdminOrAbove;
+      final pushed = await _push(config, accessToken: token, isAdmin: isAdmin);
+      final pulled = await _pull(config, accessToken: token, isAdmin: isAdmin);
       final now = TrustedClock.now();
       _lastSyncError = null;
       await saveConfig(config.copyWith(lastSyncedAt: now));
@@ -258,7 +291,15 @@ class SupabaseSyncService extends ChangeNotifier {
     _syncing = true;
     notifyListeners();
     try {
-      final pulled = await _pull(config);
+      final token = await _resolveAccessToken(config);
+      if (_authService != null) {
+        final role = await _authService.refreshMyRole(config);
+        if (role != null && !role.isApproved) {
+          throw StateError('Hesabınız henüz onaylanmamış.');
+        }
+      }
+      final isAdmin = _authService == null || _authService.currentRole.isAdminOrAbove;
+      final pulled = await _pull(config, accessToken: token, isAdmin: isAdmin);
       final now = TrustedClock.now();
       await saveConfig(config.copyWith(lastSyncedAt: now));
       return SyncResult(
@@ -312,20 +353,30 @@ class SupabaseSyncService extends ChangeNotifier {
     });
   }
 
-  Future<(int, int, int, int)> _push(SupabaseConfig config) async {
-    await _reconcileOrphanLocalStock();
+  Future<(int, int, int, int)> _push(
+    SupabaseConfig config, {
+    String? accessToken,
+    required bool isAdmin,
+  }) async {
+    if (isAdmin) {
+      await _reconcileOrphanLocalStock();
+    }
     // Çoklu cihaz çakışma koruması: yalnızca yerelde yeni eklenen veya düzenlenen
     // (is_dirty = 1 veya henüz sync edilmemiş updated_at IS NULL) ürünleri gönder.
-    final products = await _appDb.db.query(
-      'products',
-      where: 'is_dirty = 1 OR updated_at IS NULL',
-    );
-    final receipts = await _appDb.db.query('receipts');
-    final entries = await _appDb.db.query('stock_entries');
+    final products = isAdmin
+        ? await _appDb.db.query(
+            'products',
+            where: 'is_dirty = 1 OR updated_at IS NULL',
+          )
+        : const <Map<String, Object?>>[];
+    final receipts = isAdmin ? await _appDb.db.query('receipts') : const <Map<String, Object?>>[];
+    final entries =
+        isAdmin ? await _appDb.db.query('stock_entries') : const <Map<String, Object?>>[];
     final sales = await _appDb.db.query('sales');
     final saleItems = await _appDb.db.query('sale_items');
-    final adjustments = await _appDb.db.query('stock_adjustments');
-    final expenses = await _appDb.db.query('expenses');
+    final adjustments =
+        isAdmin ? await _appDb.db.query('stock_adjustments') : const <Map<String, Object?>>[];
+    final expenses = isAdmin ? await _appDb.db.query('expenses') : const <Map<String, Object?>>[];
 
     if (products.isNotEmpty) {
       // ÖNEMLİ: `current_stock` gönderilmez; bulutta stok yalnızca trigger + stock_entries
@@ -353,6 +404,7 @@ class SupabaseSyncService extends ChangeNotifier {
         'barcode',
         body,
         resolution: 'merge-duplicates',
+        accessToken: accessToken,
       );
       await _appDb.db.transaction((txn) async {
         for (final p in products) {
@@ -378,7 +430,7 @@ class SupabaseSyncService extends ChangeNotifier {
             (existingUrl == null || existingUrl.isEmpty)) {
           final file = File(localPath);
           if (file.existsSync()) {
-            final url = await _uploadReceiptPhoto(config, id, file);
+            final url = await _uploadReceiptPhoto(config, id, file, accessToken: accessToken);
             if (url != null) {
               uploadedUrls[id] = url;
               await _appDb.db.update(
@@ -420,6 +472,7 @@ class SupabaseSyncService extends ChangeNotifier {
           'id',
           [for (final r in cleanReceipts) mapReceipt(r)],
           resolution: 'ignore-duplicates',
+          accessToken: accessToken,
         );
       }
       if (dirtyReceipts.isNotEmpty) {
@@ -429,6 +482,7 @@ class SupabaseSyncService extends ChangeNotifier {
           'id',
           [for (final r in dirtyReceipts) mapReceipt(r)],
           resolution: 'merge-duplicates',
+          accessToken: accessToken,
         );
         await _appDb.db.transaction((txn) async {
           for (final r in dirtyReceipts) {
@@ -457,6 +511,7 @@ class SupabaseSyncService extends ChangeNotifier {
           'id',
           [for (final e in cleanEntries) mapEntry(e)],
           resolution: 'ignore-duplicates',
+          accessToken: accessToken,
         );
       }
       if (dirtyEntries.isNotEmpty) {
@@ -466,6 +521,7 @@ class SupabaseSyncService extends ChangeNotifier {
           'id',
           [for (final e in dirtyEntries) mapEntry(e)],
           resolution: 'merge-duplicates',
+          accessToken: accessToken,
         );
         await _appDb.db.transaction((txn) async {
           for (final e in dirtyEntries) {
@@ -502,6 +558,7 @@ class SupabaseSyncService extends ChangeNotifier {
           'id',
           [for (final s in cleanSales) mapSale(s)],
           resolution: 'ignore-duplicates',
+          accessToken: accessToken,
         );
       }
       if (dirtySales.isNotEmpty) {
@@ -511,6 +568,7 @@ class SupabaseSyncService extends ChangeNotifier {
           'id',
           [for (final s in dirtySales) mapSale(s)],
           resolution: 'merge-duplicates',
+          accessToken: accessToken,
         );
         await _appDb.db.transaction((txn) async {
           for (final s in dirtySales) {
@@ -542,6 +600,7 @@ class SupabaseSyncService extends ChangeNotifier {
           'id',
           [for (final si in cleanItems) mapSaleItem(si)],
           resolution: 'ignore-duplicates',
+          accessToken: accessToken,
         );
       }
       if (dirtyItems.isNotEmpty) {
@@ -551,6 +610,7 @@ class SupabaseSyncService extends ChangeNotifier {
           'id',
           [for (final si in dirtyItems) mapSaleItem(si)],
           resolution: 'merge-duplicates',
+          accessToken: accessToken,
         );
         await _appDb.db.transaction((txn) async {
           for (final si in dirtyItems) {
@@ -582,50 +642,8 @@ class SupabaseSyncService extends ChangeNotifier {
         'id',
         body,
         resolution: 'merge-duplicates',
+        accessToken: accessToken,
       );
-    }
-
-    // Admin PIN hash'i yerelde değiştirildiyse buluta (app_settings) gönder.
-    final pinDirtyRows = await _appDb.db.query(
-      'app_state',
-      columns: ['value'],
-      where: 'key = ?',
-      whereArgs: ['admin_pin_hash_dirty'],
-    );
-    if (pinDirtyRows.isNotEmpty && pinDirtyRows.first['value'] == '1') {
-      final pinRows = await _appDb.db.query(
-        'app_state',
-        columns: ['value'],
-        where: 'key = ?',
-        whereArgs: ['admin_pin_hash'],
-      );
-      if (pinRows.isNotEmpty) {
-        try {
-          await _postRows(
-            config,
-            'app_settings',
-            'key',
-            [
-              {
-                'key': 'admin_pin_hash',
-                'value': pinRows.first['value'],
-                'updated_at': TrustedClock.now().toUtc().toIso8601String(),
-              },
-            ],
-            resolution: 'merge-duplicates',
-          );
-          await _appDb.db.insert(
-            'app_state',
-            {'key': 'admin_pin_hash_dirty', 'value': '0'},
-            conflictAlgorithm: ConflictAlgorithm.replace,
-          );
-        } on _SupabaseHttpException catch (e) {
-          final missingTable = e.statusCode == 404 ||
-              e.body.contains('PGRST205') ||
-              e.body.contains('42P01');
-          if (!missingTable) rethrow;
-        }
-      }
     }
 
     if (expenses.isNotEmpty) {
@@ -648,6 +666,7 @@ class SupabaseSyncService extends ChangeNotifier {
             'id',
             [for (final ex in cleanExpenses) mapExpense(ex)],
             resolution: 'ignore-duplicates',
+            accessToken: accessToken,
           );
         }
         if (dirtyExpenses.isNotEmpty) {
@@ -657,6 +676,7 @@ class SupabaseSyncService extends ChangeNotifier {
             'id',
             [for (final ex in dirtyExpenses) mapExpense(ex)],
             resolution: 'merge-duplicates',
+            accessToken: accessToken,
           );
           await _appDb.db.transaction((txn) async {
             for (final ex in dirtyExpenses) {
@@ -690,6 +710,7 @@ class SupabaseSyncService extends ChangeNotifier {
     String conflictColumn,
     List<Map<String, Object?>> rows, {
     required String resolution,
+    String? accessToken,
   }) async {
     final uri = Uri.parse('${config.normalizedUrl}/rest/v1/$table?on_conflict=$conflictColumn');
     for (var offset = 0; offset < rows.length; offset += _pushBatchSize) {
@@ -697,7 +718,11 @@ class SupabaseSyncService extends ChangeNotifier {
       final batch = rows.sublist(offset, end);
       final resp = await _client.post(
         uri,
-        headers: _headers(config, prefer: 'resolution=$resolution,return=minimal'),
+        headers: _headers(
+          config,
+          accessToken: accessToken,
+          prefer: 'resolution=$resolution,return=minimal',
+        ),
         body: jsonEncode(batch),
       );
       if (resp.statusCode < 200 || resp.statusCode >= 300) {
@@ -710,48 +735,54 @@ class SupabaseSyncService extends ChangeNotifier {
     }
   }
 
-  Future<(int, int, int, int)> _pull(SupabaseConfig config) async {
+  Future<(int, int, int, int)> _pull(
+    SupabaseConfig config, {
+    String? accessToken,
+    required bool isAdmin,
+  }) async {
     final products = await _fetchTable(
       config,
       'products?select=barcode,name,selling_price_kurus,purchase_price_kurus,current_stock,pack_size,vat_rate,is_weighted,is_active,updated_at&order=barcode.asc',
+      accessToken: accessToken,
     );
-    final receipts = await _fetchTable(
-      config,
-      'receipts?select=id,supplier_name,receipt_no,receipt_date,total_amount_kurus,doc_type,photo_url,is_deleted&order=id.asc',
-    );
-    final entries = await _fetchTable(
-      config,
-      'stock_entries?select=id,receipt_id,barcode,quantity,unit_purchase_price_kurus,vat_rate,expiry_date&order=id.asc',
-    );
+    final receipts = isAdmin
+        ? await _fetchTable(
+            config,
+            'receipts?select=id,supplier_name,receipt_no,receipt_date,total_amount_kurus,doc_type,photo_url,is_deleted&order=id.asc',
+            accessToken: accessToken,
+          )
+        : const <Map<String, dynamic>>[];
+    final entries = isAdmin
+        ? await _fetchTable(
+            config,
+            'stock_entries?select=id,receipt_id,barcode,quantity,unit_purchase_price_kurus,vat_rate,expiry_date&order=id.asc',
+            accessToken: accessToken,
+          )
+        : const <Map<String, dynamic>>[];
     final sales = await _fetchTableOptional(
       config,
       'sales?select=id,sale_date,payment_method,subtotal_kurus,final_total_kurus,price_adjustment_kurus,is_cancelled,cancelled_at&order=id.asc',
+      accessToken: accessToken,
     );
     final saleItems = await _fetchTableOptional(
       config,
       'sale_items?select=id,sale_id,barcode,quantity,is_weighted,unit_price_kurus,line_total_kurus,vat_rate,vat_kurus,returned_quantity&order=id.asc',
+      accessToken: accessToken,
     );
-    final adjustments = await _fetchTableOptional(
-      config,
-      'stock_adjustments?select=id,barcode,delta,reason,created_at&order=id.asc',
-    );
-    List<Map<String, dynamic>>? appSettings;
-    try {
-      appSettings = await _fetchTable(
-        config,
-        'app_settings?select=key,value&key=eq.admin_pin_hash',
-      );
-    } on _SupabaseHttpException catch (e) {
-      final missingTable = e.statusCode == 404 ||
-          e.body.contains('PGRST205') ||
-          e.body.contains('42P01');
-      if (!missingTable) rethrow;
-      appSettings = null;
-    }
-    final expenses = await _fetchTableOptional(
-      config,
-      'expenses?select=id,expense_date,category,amount_kurus,payment_method,note,is_deleted&order=id.asc',
-    );
+    final adjustments = isAdmin
+        ? await _fetchTableOptional(
+            config,
+            'stock_adjustments?select=id,barcode,delta,reason,created_at&order=id.asc',
+            accessToken: accessToken,
+          )
+        : const <Map<String, dynamic>>[];
+    final expenses = isAdmin
+        ? await _fetchTableOptional(
+            config,
+            'expenses?select=id,expense_date,category,amount_kurus,payment_method,note,is_deleted&order=id.asc',
+            accessToken: accessToken,
+          )
+        : const <Map<String, dynamic>>[];
 
     await _appDb.db.transaction((txn) async {
       // Yerelde henüz push edilmemiş (is_dirty = 1) ürünlerin barkodlarını koru.
@@ -990,37 +1021,6 @@ class SupabaseSyncService extends ChangeNotifier {
         );
       }
 
-      // Buluttaki Admin PIN hash'ini yerel app_state'e uygula (yerelde kirli değilse).
-      // Tablo mevcut ama bulutta admin_pin_hash silinmişse yereldeki önbelleği de temizle.
-      final remoteAppSettings = appSettings;
-      if (remoteAppSettings != null) {
-        final dirtyPin = await txn.query(
-          'app_state',
-          columns: ['value'],
-          where: 'key = ?',
-          whereArgs: ['admin_pin_hash_dirty'],
-        );
-        final isPinDirty = dirtyPin.isNotEmpty && dirtyPin.first['value'] == '1';
-        if (!isPinDirty) {
-          if (remoteAppSettings.isNotEmpty) {
-            final remotePinHash = (remoteAppSettings.first['value'] as String?)?.trim() ?? '';
-            if (remotePinHash.isNotEmpty) {
-              await txn.insert(
-                'app_state',
-                {'key': 'admin_pin_hash', 'value': remotePinHash},
-                conflictAlgorithm: ConflictAlgorithm.replace,
-              );
-            }
-          } else {
-            await txn.delete(
-              'app_state',
-              where: 'key = ?',
-              whereArgs: ['admin_pin_hash'],
-            );
-          }
-        }
-      }
-
       final dirtyExpenseRows =
           await txn.query('expenses', columns: ['id'], where: 'is_dirty = 1');
       final dirtyExpenseIds = {for (final ex in dirtyExpenseRows) ex['id'] as String};
@@ -1103,9 +1103,12 @@ class SupabaseSyncService extends ChangeNotifier {
   }
 
   Future<List<Map<String, dynamic>>> _fetchTableOptional(
-      SupabaseConfig config, String query) async {
+    SupabaseConfig config,
+    String query, {
+    String? accessToken,
+  }) async {
     try {
-      return await _fetchTable(config, query);
+      return await _fetchTable(config, query, accessToken: accessToken);
     } on _SupabaseHttpException catch (e) {
       // Yalnızca eski şemada tablo henüz oluşturulmamışsa (404 / PGRST205 / 42P01) boş dön.
       // Geçici ağ veya sunucu hataları yutulmamalı; aksi halde eksik pull sonrası
@@ -1120,7 +1123,11 @@ class SupabaseSyncService extends ChangeNotifier {
 
   /// PostgREST'in varsayılan 1000 satır sınırını aşmak için `Range` başlığıyla
   /// sayfa sayfa tüm kayıtları çeker.
-  Future<List<Map<String, dynamic>>> _fetchTable(SupabaseConfig config, String query) async {
+  Future<List<Map<String, dynamic>>> _fetchTable(
+    SupabaseConfig config,
+    String query, {
+    String? accessToken,
+  }) async {
     final uri = Uri.parse('${config.normalizedUrl}/rest/v1/$query');
     final all = <Map<String, dynamic>>[];
 
@@ -1129,7 +1136,7 @@ class SupabaseSyncService extends ChangeNotifier {
       final to = from + _pullPageSize - 1;
       final resp = await _client.get(
         uri,
-        headers: _headers(config, range: '$from-$to'),
+        headers: _headers(config, accessToken: accessToken, range: '$from-$to'),
       );
       if (page == 0) {
         await TrustedClock.syncFromHttpDate(resp.headers['date'], appDb: _appDb);
@@ -1155,8 +1162,9 @@ class SupabaseSyncService extends ChangeNotifier {
   Future<String?> _uploadReceiptPhoto(
     SupabaseConfig config,
     String receiptId,
-    File file,
-  ) async {
+    File file, {
+    String? accessToken,
+  }) async {
     try {
       final bytes = await file.readAsBytes();
       final objectPath = '$receiptId.jpg';
@@ -1165,7 +1173,7 @@ class SupabaseSyncService extends ChangeNotifier {
         uri,
         headers: {
           'apikey': config.anonKey.trim(),
-          'Authorization': 'Bearer ${config.anonKey.trim()}',
+          'Authorization': 'Bearer ${(accessToken ?? config.anonKey).trim()}',
           'Content-Type': 'image/jpeg',
           'x-upsert': 'true',
         },

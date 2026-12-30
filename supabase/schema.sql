@@ -117,7 +117,7 @@ create index if not exists idx_stock_adjustments_barcode on public.stock_adjustm
 create or replace function public.apply_stock_entry_delta()
 returns trigger
 language plpgsql
-security invoker
+security definer
 set search_path = ''
 as $$
 declare
@@ -182,7 +182,7 @@ for each row execute function public.apply_stock_entry_delta();
 create or replace function public.apply_receipt_delete_delta()
 returns trigger
 language plpgsql
-security invoker
+security definer
 set search_path = ''
 as $$
 begin
@@ -207,12 +207,10 @@ create trigger trg_receipts_delete_delta
 after update of is_deleted on public.receipts
 for each row execute function public.apply_receipt_delete_delta();
 
--- Not: Kapalı ekip/test kullanımında hızlı başlamak için RLS kapalı bırakılabilir;
--- üretime geçerken kendi Supabase Auth + RLS politikalarınızı eklemeniz önerilir.
 create or replace function public.apply_sale_item_delta()
 returns trigger
 language plpgsql
-security invoker
+security definer
 set search_path = ''
 as $$
 declare
@@ -279,7 +277,7 @@ for each row execute function public.apply_sale_item_delta();
 create or replace function public.apply_sale_cancel_delta()
 returns trigger
 language plpgsql
-security invoker
+security definer
 set search_path = ''
 as $$
 begin
@@ -301,7 +299,7 @@ for each row execute function public.apply_sale_cancel_delta();
 create or replace function public.apply_stock_adjustment_delta()
 returns trigger
 language plpgsql
-security invoker
+security definer
 set search_path = ''
 as $$
 begin
@@ -344,19 +342,11 @@ create trigger trg_stock_adjustments_delta
 after insert or update or delete on public.stock_adjustments
 for each row execute function public.apply_stock_adjustment_delta();
 
-alter table public.products disable row level security;
-alter table public.receipts disable row level security;
-alter table public.stock_entries disable row level security;
-alter table public.sales disable row level security;
-alter table public.sale_items disable row level security;
-alter table public.stock_adjustments disable row level security;
-
 create table if not exists public.app_settings (
   key text primary key,
   value text not null,
   updated_at timestamptz not null default now()
 );
-alter table public.app_settings disable row level security;
 
 create table if not exists public.expenses (
   id uuid primary key,
@@ -369,10 +359,106 @@ create table if not exists public.expenses (
   created_at timestamptz not null default now()
 );
 create index if not exists idx_expenses_date on public.expenses(expense_date desc);
-alter table public.expenses disable row level security;
+
+-- Özel şema (PostgREST'e kapalı) ve kullanıcı rolleri tablosu:
+create schema if not exists private;
+revoke all on schema private from public;
+grant usage on schema private to authenticated;
+
+create table if not exists public.user_roles (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  username text not null unique,
+  role text not null default 'pending' check (role in ('pending', 'cashier', 'admin', 'owner')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists idx_user_roles_role on public.user_roles(role);
+
+create or replace function private.current_user_role()
+returns text
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select role
+    from public.user_roles
+   where user_id = (select auth.uid())
+   limit 1;
+$$;
+
+revoke all on function private.current_user_role() from public, anon;
+grant execute on function private.current_user_role() to authenticated;
+
+create or replace function private.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_username text;
+  v_role text := 'pending';
+begin
+  v_username := lower(trim(coalesce(
+    nullif(new.raw_user_meta_data->>'username', ''),
+    split_part(coalesce(new.email, ''), '@', 1)
+  )));
+  if v_username = '' then
+    v_username := left(new.id::text, 8);
+  end if;
+
+  if v_username = 'ahmet' and not exists (
+    select 1 from public.user_roles where role = 'owner'
+  ) then
+    v_role := 'owner';
+  end if;
+
+  insert into public.user_roles (user_id, username, role)
+  values (new.id, v_username, v_role)
+  on conflict (user_id) do nothing;
+
+  return new;
+end;
+$$;
+
+revoke all on function private.handle_new_user() from public, anon, authenticated;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+after insert on auth.users
+for each row execute function private.handle_new_user();
+
+create or replace function private.guard_user_roles_update()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+begin
+  new.user_id := old.user_id;
+  new.username := old.username;
+  new.created_at := old.created_at;
+  new.updated_at := now();
+  return new;
+end;
+$$;
+
+revoke all on function private.guard_user_roles_update() from public, anon;
+grant execute on function private.guard_user_roles_update() to authenticated;
+
+drop trigger if exists trg_user_roles_guard on public.user_roles;
+create trigger trg_user_roles_guard
+before update on public.user_roles
+for each row execute function private.guard_user_roles_update();
+
+revoke all on function public.apply_stock_entry_delta() from public, anon, authenticated;
+revoke all on function public.apply_receipt_delete_delta() from public, anon, authenticated;
+revoke all on function public.apply_sale_item_delta() from public, anon, authenticated;
+revoke all on function public.apply_sale_cancel_delta() from public, anon, authenticated;
+revoke all on function public.apply_stock_adjustment_delta() from public, anon, authenticated;
 
 -- Veritabanını yanlışlıkla veya API üzerinden silinmekten koru:
--- İstemci (anon/authenticated) ekleme, güncelleme ve okuma yapabilir; DELETE/TRUNCATE yasaktır.
 revoke delete, truncate on
   public.products,
   public.receipts,
@@ -383,3 +469,144 @@ revoke delete, truncate on
   public.app_settings,
   public.expenses
 from anon, authenticated;
+revoke insert, delete, truncate on public.user_roles from anon, authenticated;
+
+-- Tüm tablolarda RLS aktif:
+alter table public.user_roles enable row level security;
+alter table public.products enable row level security;
+alter table public.receipts enable row level security;
+alter table public.stock_entries enable row level security;
+alter table public.sales enable row level security;
+alter table public.sale_items enable row level security;
+alter table public.stock_adjustments enable row level security;
+alter table public.app_settings enable row level security;
+alter table public.expenses enable row level security;
+
+-- user_roles: owner adminlere hiç görünmez; admin/owner diğer kullanıcılara rol verebilir
+drop policy if exists "user_roles_select" on public.user_roles;
+create policy "user_roles_select" on public.user_roles
+  for select to authenticated
+  using (
+    user_id = (select auth.uid())
+    or (select private.current_user_role()) = 'owner'
+    or ((select private.current_user_role()) = 'admin' and role <> 'owner')
+  );
+
+drop policy if exists "user_roles_update" on public.user_roles;
+create policy "user_roles_update" on public.user_roles
+  for update to authenticated
+  using (
+    user_id <> (select auth.uid())
+    and role <> 'owner'
+    and (select private.current_user_role()) in ('owner', 'admin')
+  )
+  with check (
+    user_id <> (select auth.uid())
+    and role in ('pending', 'cashier', 'admin')
+    and (select private.current_user_role()) in ('owner', 'admin')
+  );
+
+-- products: kasiyer okur; admin/owner okur ve yazar (stok satış trigger'ı ile güncellenir)
+drop policy if exists "products_select" on public.products;
+create policy "products_select" on public.products
+  for select to authenticated
+  using ((select private.current_user_role()) in ('owner', 'admin', 'cashier'));
+drop policy if exists "products_insert" on public.products;
+create policy "products_insert" on public.products
+  for insert to authenticated
+  with check ((select private.current_user_role()) in ('owner', 'admin'));
+drop policy if exists "products_update" on public.products;
+create policy "products_update" on public.products
+  for update to authenticated
+  using ((select private.current_user_role()) in ('owner', 'admin'))
+  with check ((select private.current_user_role()) in ('owner', 'admin'));
+
+-- sales & sale_items: kasiyer, admin ve owner okuyup yazabilir
+drop policy if exists "sales_select" on public.sales;
+create policy "sales_select" on public.sales
+  for select to authenticated
+  using ((select private.current_user_role()) in ('owner', 'admin', 'cashier'));
+drop policy if exists "sales_insert" on public.sales;
+create policy "sales_insert" on public.sales
+  for insert to authenticated
+  with check ((select private.current_user_role()) in ('owner', 'admin', 'cashier'));
+drop policy if exists "sales_update" on public.sales;
+create policy "sales_update" on public.sales
+  for update to authenticated
+  using ((select private.current_user_role()) in ('owner', 'admin', 'cashier'))
+  with check ((select private.current_user_role()) in ('owner', 'admin', 'cashier'));
+
+drop policy if exists "sale_items_select" on public.sale_items;
+create policy "sale_items_select" on public.sale_items
+  for select to authenticated
+  using ((select private.current_user_role()) in ('owner', 'admin', 'cashier'));
+drop policy if exists "sale_items_insert" on public.sale_items;
+create policy "sale_items_insert" on public.sale_items
+  for insert to authenticated
+  with check ((select private.current_user_role()) in ('owner', 'admin', 'cashier'));
+drop policy if exists "sale_items_update" on public.sale_items;
+create policy "sale_items_update" on public.sale_items
+  for update to authenticated
+  using ((select private.current_user_role()) in ('owner', 'admin', 'cashier'))
+  with check ((select private.current_user_role()) in ('owner', 'admin', 'cashier'));
+
+-- Yalnızca admin ve owner erişebilen tablolar:
+drop policy if exists "receipts_select" on public.receipts;
+create policy "receipts_select" on public.receipts
+  for select to authenticated using ((select private.current_user_role()) in ('owner', 'admin'));
+drop policy if exists "receipts_insert" on public.receipts;
+create policy "receipts_insert" on public.receipts
+  for insert to authenticated with check ((select private.current_user_role()) in ('owner', 'admin'));
+drop policy if exists "receipts_update" on public.receipts;
+create policy "receipts_update" on public.receipts
+  for update to authenticated
+  using ((select private.current_user_role()) in ('owner', 'admin'))
+  with check ((select private.current_user_role()) in ('owner', 'admin'));
+
+drop policy if exists "stock_entries_select" on public.stock_entries;
+create policy "stock_entries_select" on public.stock_entries
+  for select to authenticated using ((select private.current_user_role()) in ('owner', 'admin'));
+drop policy if exists "stock_entries_insert" on public.stock_entries;
+create policy "stock_entries_insert" on public.stock_entries
+  for insert to authenticated with check ((select private.current_user_role()) in ('owner', 'admin'));
+drop policy if exists "stock_entries_update" on public.stock_entries;
+create policy "stock_entries_update" on public.stock_entries
+  for update to authenticated
+  using ((select private.current_user_role()) in ('owner', 'admin'))
+  with check ((select private.current_user_role()) in ('owner', 'admin'));
+
+drop policy if exists "stock_adjustments_select" on public.stock_adjustments;
+create policy "stock_adjustments_select" on public.stock_adjustments
+  for select to authenticated using ((select private.current_user_role()) in ('owner', 'admin'));
+drop policy if exists "stock_adjustments_insert" on public.stock_adjustments;
+create policy "stock_adjustments_insert" on public.stock_adjustments
+  for insert to authenticated with check ((select private.current_user_role()) in ('owner', 'admin'));
+drop policy if exists "stock_adjustments_update" on public.stock_adjustments;
+create policy "stock_adjustments_update" on public.stock_adjustments
+  for update to authenticated
+  using ((select private.current_user_role()) in ('owner', 'admin'))
+  with check ((select private.current_user_role()) in ('owner', 'admin'));
+
+drop policy if exists "expenses_select" on public.expenses;
+create policy "expenses_select" on public.expenses
+  for select to authenticated using ((select private.current_user_role()) in ('owner', 'admin'));
+drop policy if exists "expenses_insert" on public.expenses;
+create policy "expenses_insert" on public.expenses
+  for insert to authenticated with check ((select private.current_user_role()) in ('owner', 'admin'));
+drop policy if exists "expenses_update" on public.expenses;
+create policy "expenses_update" on public.expenses
+  for update to authenticated
+  using ((select private.current_user_role()) in ('owner', 'admin'))
+  with check ((select private.current_user_role()) in ('owner', 'admin'));
+
+drop policy if exists "app_settings_select" on public.app_settings;
+create policy "app_settings_select" on public.app_settings
+  for select to authenticated using ((select private.current_user_role()) in ('owner', 'admin'));
+drop policy if exists "app_settings_insert" on public.app_settings;
+create policy "app_settings_insert" on public.app_settings
+  for insert to authenticated with check ((select private.current_user_role()) in ('owner', 'admin'));
+drop policy if exists "app_settings_update" on public.app_settings;
+create policy "app_settings_update" on public.app_settings
+  for update to authenticated
+  using ((select private.current_user_role()) in ('owner', 'admin'))
+  with check ((select private.current_user_role()) in ('owner', 'admin'));

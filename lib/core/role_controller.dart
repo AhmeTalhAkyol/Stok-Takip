@@ -1,17 +1,34 @@
-import 'dart:convert';
-
-import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import 'package:sqflite/sqflite.dart';
 
-import '../data/app_database.dart';
-import '../data/supabase_sync_service.dart';
+enum UserRole {
+  pending,
+  cashier,
+  admin,
+  owner;
 
-enum UserRole { cashier, admin }
+  String get dbValue => name;
 
-/// Mevcut widget ağacında kullanıcının Admin olup olmadığını döndürür.
+  String get label => switch (this) {
+        UserRole.pending => 'Onay Bekliyor',
+        UserRole.cashier => 'Kasiyer',
+        UserRole.admin => 'Admin',
+        UserRole.owner => 'Kurucu',
+      };
+
+  bool get isAdminOrAbove => this == UserRole.admin || this == UserRole.owner;
+  bool get isOwner => this == UserRole.owner;
+  bool get isApproved => this != UserRole.pending;
+
+  static UserRole fromDb(String? value) => switch (value?.trim().toLowerCase()) {
+        'owner' => UserRole.owner,
+        'admin' => UserRole.admin,
+        'cashier' => UserRole.cashier,
+        _ => UserRole.pending,
+      };
+}
+
+/// Mevcut widget ağacında kullanıcının Admin (veya Owner) olup olmadığını döndürür.
 /// İzole widget testlerinde [RoleController] sağlanmadıysa `true` döner.
 bool isAdminRole(BuildContext context, {bool listen = true}) {
   try {
@@ -23,314 +40,30 @@ bool isAdminRole(BuildContext context, {bool listen = true}) {
   }
 }
 
-/// Uygulama içi Kasiyer / Admin rol yönetimi ve Admin PIN doğrulaması.
-/// Varsayılan rol her zaman [UserRole.cashier]'dır.
+/// Aktif oturumun kullanıcı rolünü (`pending` / `cashier` / `admin` / `owner`) yönetir.
 class RoleController extends ChangeNotifier {
-  RoleController(this._appDb);
+  RoleController({UserRole initialRole = UserRole.pending}) : _role = initialRole;
 
-  static const String roleKey = 'user_role';
-  static const String pinHashKey = 'admin_pin_hash';
-  static const String pinDirtyKey = 'admin_pin_hash_dirty';
-  static const String _salt = 'stok_takip_admin_pin_v1:';
-
-  final AppDatabase _appDb;
-  UserRole _role = UserRole.cashier;
-  String? _pinHash;
+  UserRole _role;
+  String? _username;
 
   UserRole get role => _role;
-  bool get isAdmin => _role == UserRole.admin;
-  bool get hasPin => _pinHash != null && _pinHash!.isNotEmpty;
+  String? get username => _username;
+  bool get isAdmin => _role.isAdminOrAbove;
+  bool get isOwner => _role.isOwner;
+  bool get isApproved => _role.isApproved;
 
-  static String hashPin(String pin) {
-    final bytes = utf8.encode('$_salt${pin.trim()}');
-    return sha256.convert(bytes).toString();
-  }
-
-  Future<void> load() async {
-    final rows = await _appDb.db.query(
-      'app_state',
-      columns: ['value'],
-      where: 'key = ?',
-      whereArgs: [pinHashKey],
-    );
-    final savedHash = rows.isEmpty ? null : rows.first['value'] as String?;
-    _pinHash = (savedHash != null && savedHash.isNotEmpty) ? savedHash : null;
-    // Uygulama her açıldığında güvenli olarak Kasiyer modunda başlar;
-    // açık kaldığı sürece Admin girişi tekrar PIN sormaz.
-    _role = UserRole.cashier;
+  void setSessionRole(UserRole role, {String? username}) {
+    if (_role == role && _username == username) return;
+    _role = role;
+    _username = username;
     notifyListeners();
   }
 
-  Future<void> _putState(String key, String value) => _appDb.db.insert(
-        'app_state',
-        {'key': key, 'value': value},
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-
-  /// Yeni Admin PIN belirler (en az 4 haneli) ve Admin moduna geçer.
-  Future<void> setPin(String pin, {bool switchToAdmin = true}) async {
-    final cleaned = pin.trim();
-    if (cleaned.length < 4) {
-      throw ArgumentError('PIN en az 4 haneli olmalıdır.');
-    }
-    final hash = hashPin(cleaned);
-    _pinHash = hash;
-    await _putState(pinHashKey, hash);
-    await _putState(pinDirtyKey, '1');
-    if (switchToAdmin) {
-      _role = UserRole.admin;
-    }
+  void clear() {
+    if (_role == UserRole.pending && _username == null) return;
+    _role = UserRole.pending;
+    _username = null;
     notifyListeners();
-  }
-
-  bool verifyPin(String pin) {
-    if (!hasPin) return false;
-    return hashPin(pin) == _pinHash;
-  }
-
-  /// PIN doğruysa Admin modunu açar ve `true` döner.
-  /// Uygulama açık kaldığı sürece tekrar PIN sormaz; kapanıp açılınca sıfırlanır.
-  Future<bool> unlockAdmin(String pin) async {
-    if (!verifyPin(pin)) return false;
-    _role = UserRole.admin;
-    notifyListeners();
-    return true;
-  }
-
-  /// Cihazı Kasiyer moduna kilitler.
-  Future<void> lockToCashier() async {
-    _role = UserRole.cashier;
-    notifyListeners();
-  }
-
-  /// Buluttan (Supabase `app_settings`) çekilen PIN hash'ini yerel belleğe yansıtır.
-  /// Bulutta PIN silindiyse bellekteki PIN de sıfırlanır ve Kasiyer moduna geçilir.
-  Future<void> reloadPinFromDb() async {
-    final rows = await _appDb.db.query(
-      'app_state',
-      columns: ['value'],
-      where: 'key = ?',
-      whereArgs: [pinHashKey],
-    );
-    final raw = rows.isEmpty ? null : rows.first['value'] as String?;
-    final latest = (raw != null && raw.isNotEmpty) ? raw : null;
-    if (latest != _pinHash) {
-      _pinHash = latest;
-      if (!hasPin && _role == UserRole.admin) {
-        _role = UserRole.cashier;
-      }
-      notifyListeners();
-    }
-  }
-}
-
-/// Kasiyer ↔ Admin geçiş penceresi.
-/// - PIN yoksa ilk kez Admin PIN oluşturma penceresi açılır.
-/// - Kasiyer modundaysa Admin PIN girişi istenir.
-/// - Admin modundaysa Kasiyer moduna kilitleme veya PIN değiştirme sunulur.
-Future<void> showAdminAuthDialog(BuildContext context) async {
-  final roleCtrl = context.read<RoleController>();
-  await roleCtrl.reloadPinFromDb();
-  if (!context.mounted) return;
-
-  if (roleCtrl.isAdmin) {
-    final action = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Row(
-          children: [
-            Icon(Icons.admin_panel_settings),
-            SizedBox(width: 8),
-            Expanded(child: Text('Admin Modu Aktif')),
-          ],
-        ),
-        content: const Text(
-          'Şu an tüm alış fiyatları, mal kabul, rapor kârları ve yönetim araçları açık. '
-          'Kasa kullanımı için Kasiyer moduna kilitleyebilirsiniz.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Kapat'),
-          ),
-          FilledButton.icon(
-            onPressed: () => Navigator.pop(ctx, 'lock'),
-            icon: const Icon(Icons.lock_outline),
-            label: const Text('Kasiyer Moduna Kilitle'),
-          ),
-        ],
-      ),
-    );
-    if (!context.mounted) return;
-    if (action == 'lock') {
-      await roleCtrl.lockToCashier();
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Kasiyer moduna geçildi. Hassas veriler gizlendi.')),
-        );
-      }
-    }
-    return;
-  }
-
-  if (!roleCtrl.hasPin) {
-    await _showSetPinDialog(context);
-    return;
-  }
-
-  // Kasiyer modunda + PIN tanımlı -> PIN sor.
-  final pinCtrl = TextEditingController();
-  String? errorText;
-  final unlocked = await showDialog<bool>(
-    context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setDialogState) => AlertDialog(
-        title: const Row(
-          children: [
-            Icon(Icons.lock_open_outlined),
-            SizedBox(width: 8),
-            Expanded(child: Text('Admin Girişi')),
-          ],
-        ),
-        content: TextField(
-          controller: pinCtrl,
-          autofocus: true,
-          obscureText: true,
-          keyboardType: TextInputType.number,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-          maxLength: 8,
-          onSubmitted: (_) async {
-            final ok = await roleCtrl.unlockAdmin(pinCtrl.text);
-            if (!ctx.mounted) return;
-            if (ok) {
-              Navigator.pop(ctx, true);
-            } else {
-              setDialogState(() => errorText = 'PIN hatalı, tekrar deneyin.');
-            }
-          },
-          decoration: InputDecoration(
-            labelText: 'Admin PIN',
-            border: const OutlineInputBorder(),
-            errorText: errorText,
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Vazgeç'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              final ok = await roleCtrl.unlockAdmin(pinCtrl.text);
-              if (!ctx.mounted) return;
-              if (ok) {
-                Navigator.pop(ctx, true);
-              } else {
-                setDialogState(() => errorText = 'PIN hatalı, tekrar deneyin.');
-              }
-            },
-            child: const Text('Giriş Yap'),
-          ),
-        ],
-      ),
-    ),
-  );
-  pinCtrl.dispose();
-  if (unlocked == true && context.mounted) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Admin modu açıldı.')),
-    );
-  }
-}
-
-Future<void> _showSetPinDialog(BuildContext context) async {
-  final roleCtrl = context.read<RoleController>();
-  SupabaseSyncService? sync;
-  try {
-    sync = context.read<SupabaseSyncService>();
-  } catch (_) {}
-  final messenger = ScaffoldMessenger.of(context);
-
-  final pin1 = TextEditingController();
-  final pin2 = TextEditingController();
-  String? errorText;
-
-  final saved = await showDialog<bool>(
-    context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setDialogState) => AlertDialog(
-        title: const Text('Admin PIN Oluştur'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'İlk kez Admin modu açılıyor. 4–8 haneli bir Admin PIN kodu belirleyin.',
-              style: Theme.of(ctx).textTheme.bodySmall,
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: pin1,
-              autofocus: true,
-              obscureText: true,
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              maxLength: 8,
-              decoration: const InputDecoration(
-                labelText: 'Yeni PIN (en az 4 hane)',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: pin2,
-              obscureText: true,
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              maxLength: 8,
-              decoration: InputDecoration(
-                labelText: 'PIN Tekrar',
-                border: const OutlineInputBorder(),
-                errorText: errorText,
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Vazgeç'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              final p1 = pin1.text.trim();
-              final p2 = pin2.text.trim();
-              if (p1.length < 4) {
-                setDialogState(() => errorText = 'PIN en az 4 haneli olmalı.');
-                return;
-              }
-              if (p1 != p2) {
-                setDialogState(() => errorText = 'PIN kodları eşleşmiyor.');
-                return;
-              }
-              await roleCtrl.setPin(p1, switchToAdmin: true);
-              if (ctx.mounted) Navigator.pop(ctx, true);
-            },
-            child: const Text('Kaydet'),
-          ),
-        ],
-      ),
-    ),
-  );
-
-  pin1.dispose();
-  pin2.dispose();
-  if (saved == true) {
-    sync?.tryAutoSync();
-    messenger.showSnackBar(
-      const SnackBar(
-        content: Text('Admin PIN oluşturuldu ve Admin modu açıldı.'),
-      ),
-    );
   }
 }

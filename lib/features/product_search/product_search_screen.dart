@@ -13,8 +13,10 @@ import '../../core/theme_controller.dart';
 import '../../core/update_checker.dart';
 import '../../data/app_database.dart';
 import '../../data/product_repository.dart';
+import '../../data/supabase_auth_service.dart';
 import '../../data/supabase_sync_service.dart';
 import '../../domain/models.dart';
+import '../auth/user_management_screen.dart';
 import '../data_transfer/data_transfer_screen.dart';
 import '../expenses/expenses_screen.dart';
 import '../receipt/supplier_summary_screen.dart';
@@ -209,6 +211,67 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
     }
   }
 
+  Future<void> _showAccountDialog() async {
+    SupabaseAuthService? auth;
+    SupabaseSyncService? sync;
+    try {
+      auth = context.read<SupabaseAuthService>();
+      sync = context.read<SupabaseSyncService>();
+    } catch (_) {}
+    final session = auth?.session;
+    if (session == null) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Çevrim dışı modda çalışıyorsunuz.')),
+      );
+      return;
+    }
+
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(
+              session.role.isAdminOrAbove
+                  ? Icons.admin_panel_settings
+                  : Icons.person_outline,
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: Text(session.username)),
+          ],
+        ),
+        content: Text('Rol: ${session.role.label}'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Kapat'),
+          ),
+          if (session.role.isAdminOrAbove)
+            OutlinedButton.icon(
+              onPressed: () => Navigator.pop(ctx, 'users'),
+              icon: const Icon(Icons.manage_accounts_outlined),
+              label: const Text('Kullanıcılar'),
+            ),
+          FilledButton.icon(
+            onPressed: () => Navigator.pop(ctx, 'logout'),
+            icon: const Icon(Icons.logout),
+            label: const Text('Çıkış Yap'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'users') {
+      await Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const UserManagementScreen()),
+      );
+    } else if (action == 'logout' && auth != null && sync != null) {
+      final cfg = await sync.loadConfig();
+      await auth.signOut(cfg);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final isAdmin = isAdminRole(context);
@@ -217,12 +280,12 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
         title: Text(isAdmin ? 'Ürün Arama (Admin)' : 'Ürün Arama'),
         actions: [
           IconButton(
-            tooltip: isAdmin ? 'Admin Modu (Kasiyer Moduna Kilitle)' : 'Kasiyer Modu (Admin Girişi)',
+            tooltip: 'Hesap & Oturum',
             icon: Icon(
-              isAdmin ? Icons.admin_panel_settings : Icons.lock_outline,
+              isAdmin ? Icons.admin_panel_settings : Icons.person_outline,
               color: isAdmin ? Theme.of(context).colorScheme.primary : null,
             ),
-            onPressed: () => showAdminAuthDialog(context),
+            onPressed: _showAccountDialog,
           ),
           PopupMenuButton<ThemeMode>(
             tooltip: 'Tema',
@@ -248,12 +311,14 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
                 await _checkUpdateManually();
                 return;
               }
-              if (action == 'role') {
-                await showAdminAuthDialog(context);
+              if (action == 'account') {
+                await _showAccountDialog();
                 return;
               }
               Widget? page;
               switch (action) {
+                case 'users':
+                  page = const UserManagementScreen();
                 case 'adjustments':
                   page = const StockAdjustmentsScreen();
                 case 'expiry':
@@ -319,6 +384,15 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
                     title: Text('Giderler & Masraflar'),
                   ),
                 ),
+                PopupMenuItem(
+                  value: 'users',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.manage_accounts_outlined),
+                    title: Text('Kullanıcılar & Roller'),
+                  ),
+                ),
                 PopupMenuDivider(),
                 PopupMenuItem(
                   value: 'transfer',
@@ -339,13 +413,13 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
                   title: Text('Güncelleme Kontrol Et'),
                 ),
               ),
-              PopupMenuItem(
-                value: 'role',
+              const PopupMenuItem(
+                value: 'account',
                 child: ListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
-                  leading: Icon(isAdmin ? Icons.lock_outline : Icons.admin_panel_settings_outlined),
-                  title: Text(isAdmin ? 'Kasiyer Moduna Kilitle' : 'Admin Girişi'),
+                  leading: Icon(Icons.person_outline),
+                  title: Text('Hesap / Çıkış Yap'),
                 ),
               ),
             ],
@@ -475,11 +549,6 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
     } catch (_) {}
     if (sync != null) {
       await sync.trySyncOnRefresh();
-      if (mounted) {
-        try {
-          await context.read<RoleController>().reloadPinFromDb();
-        } catch (_) {}
-      }
     }
     if (mounted) await _load();
   }

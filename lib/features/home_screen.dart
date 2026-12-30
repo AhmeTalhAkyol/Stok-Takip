@@ -70,11 +70,6 @@ class _HomeScreenState extends State<HomeScreen> {
     final sync = context.read<SupabaseSyncService>();
     final clockUpdated = await TrustedClock.syncFromNetwork(appDb: appDb);
     final res = await sync.tryAutoSync();
-    if (mounted) {
-      try {
-        await context.read<RoleController>().reloadPinFromDb();
-      } catch (_) {}
-    }
     if (mounted && (clockUpdated || res != null)) {
       setState(() {
         if (clockUpdated) _clockSyncTick++;
