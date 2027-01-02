@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:stok_takip/core/money.dart';
 import 'package:stok_takip/core/scale_barcode.dart';
 import 'package:stok_takip/data/app_database.dart';
 import 'package:stok_takip/data/product_repository.dart';
@@ -65,20 +66,20 @@ void main() {
       expect(items1.single.vatRate, 0);
       await sales.recordSale(sale1, items1);
 
-      // 2. Satış (Kredi Kartı): 0,500 kg salça (net 75,00 + %1 KDV 0,75 = 75,75)
-      // + 2 adet süt (net 65,00 + %1 KDV 0,65 = 65,65) = 141,40 TL
+      // 2. Satış (Kredi Kartı): 0,500 kg salça (KDV dahil 75,75)
+      // + 2 adet süt (1 adedi KDV dahil 32,83 -> 2 adedi 65,66) = 141,41 TL
       final cart2 = SaleCart();
       cart2.addWeightedProduct(salca, 500);
       cart2.addUnitProduct(sut);
       cart2.addUnitProduct(sut);
-      expect(cart2.netSubtotalKurus, 14000);
+      expect(cart2.netSubtotalKurus, 14001);
       expect(cart2.totalVatKurus, 140);
-      expect(cart2.subtotalKurus, 14140);
+      expect(cart2.subtotalKurus, 14141);
       expect(cart2.totalPackageCount, 3);
 
       final (sale2, items2) = cart2.toRecords(
         paymentMethod: PaymentMethod.card,
-        finalTotalKurus: 14140,
+        finalTotalKurus: 14141,
         now: DateTime(2026, 12, 23, 14, 30),
       );
       await sales.recordSale(sale2, items2);
@@ -93,14 +94,14 @@ void main() {
         to: DateTime(2026, 12, 24),
       );
       expect(report.saleCount, 2);
-      expect(report.subtotalKurus, 29472); // 15332 (nakit) + 14140 (kart)
+      expect(report.subtotalKurus, 29473); // 15332 (nakit) + 14141 (kart)
       expect(report.totalVatKurus, 140); // yalnızca kart satışının KDV'si
       expect(report.vatByRate[1], 140);
-      expect(report.finalTotalKurus, 29140);
+      expect(report.finalTotalKurus, 29141);
       expect(report.totalAdjustmentKurus, -332);
       expect(report.adjustedSaleCount, 1);
       expect(report.cashTotalKurus, 15000);
-      expect(report.cardTotalKurus, 14140);
+      expect(report.cardTotalKurus, 14141);
 
       final salcaRow = report.byProduct.firstWhere((e) => e.barcode == '2701402');
       expect(salcaRow.totalQuantity, 1512); // 1,512 kg
@@ -273,6 +274,26 @@ void main() {
     expect(cart.totalPackageCount, 2);
     expect(cart.subtotalKurus, expectedTotal);
     expect(cart.lines.single.barcode, '111');
+  });
+
+  test('KDV dahil 40,00 TL ürün çoklu adette yuvarlama sapması yapmaz (2 adet = 80,00 TL)', () {
+    for (final vatRate in const [0, 1, 10, 20]) {
+      final product = Product(
+        barcode: 'kina_$vatRate',
+        name: 'Hint Kınası',
+        sellingPriceKurus: Money.netFromGross(4000, vatRate),
+        vatRate: vatRate,
+      );
+      final cart = SaleCart()
+        ..addUnitProduct(product)
+        ..addUnitProduct(product);
+      expect(cart.subtotalKurus, 8000, reason: 'KDV %$vatRate için 2 adet 80,00 TL olmalı');
+      expect(
+        cart.netSubtotalKurus + cart.totalVatKurus,
+        8000,
+        reason: 'KDV %$vatRate için net + KDV = brüt toplam olmalı',
+      );
+    }
   });
 
   group('Kiloluk ürün gram/fiyat girişi', () {

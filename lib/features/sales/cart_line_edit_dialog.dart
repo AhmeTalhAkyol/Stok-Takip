@@ -105,12 +105,11 @@ class _CartLineEditDialogState extends State<CartLineEditDialog> {
 
   int? get _previewLineTotalKurus {
     final qty = _resolvedQuantity;
-    final netUnit = _resolvedNetUnitKurus;
-    if (qty == null || netUnit == null) return null;
-    final netTotal = _isWeighted
-        ? ScaleBarcode.lineTotalKurus(qty, netUnit)
-        : qty * netUnit;
-    return netTotal + Money.vatFromNet(netTotal, _vatRate);
+    final grossUnit = _parsedGrossUnitKurus;
+    if (qty == null || grossUnit == null || grossUnit < 0) return null;
+    return _isWeighted
+        ? ScaleBarcode.lineTotalKurus(qty, grossUnit)
+        : qty * grossUnit;
   }
 
   void _switchWeightMode(WeightedEntryMode next) {

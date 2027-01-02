@@ -31,16 +31,21 @@ class SaleCartLine {
   /// Ürünün KDV oranı (0, 1, 10, 20).
   int vatRate;
 
-  /// KDV hariç satır toplamı (kuruş).
-  int get netLineTotalKurus => isWeighted
-      ? ScaleBarcode.lineTotalKurus(quantity, unitPriceKurus)
-      : quantity * unitPriceKurus;
-
-  /// Satır KDV tutarı (kuruş).
-  int get vatKurus => Money.vatFromNet(netLineTotalKurus, vatRate);
+  /// KDV DAHİL birim fiyat (adetli: ₺/adet, kiloluk: ₺/kg kuruş).
+  int get grossUnitPriceKurus => Money.addVat(unitPriceKurus, vatRate);
 
   /// KDV dahil satır toplamı (müşterinin ödeyeceği tutar, kuruş).
-  int get lineTotalKurus => netLineTotalKurus + vatKurus;
+  /// Önce KDV dahil birim fiyattan hesaplanır ki 1 adedi 40,00 ₺ olan üründen
+  /// 2 adet alındığında KDV hariç yuvarlama farkıyla 79,99 ₺ çıkmasın.
+  int get lineTotalKurus => isWeighted
+      ? ScaleBarcode.lineTotalKurus(quantity, grossUnitPriceKurus)
+      : quantity * grossUnitPriceKurus;
+
+  /// Satır KDV tutarı (kuruş).
+  int get vatKurus => Money.vatFromGross(lineTotalKurus, vatRate);
+
+  /// KDV hariç satır toplamı (kuruş).
+  int get netLineTotalKurus => lineTotalKurus - vatKurus;
 
   SaleCartLine clone() => SaleCartLine(
         lineId: lineId,

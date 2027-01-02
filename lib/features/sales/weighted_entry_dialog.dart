@@ -73,10 +73,8 @@ class _WeightedEntryDialogState extends State<WeightedEntryDialog> {
     return g > 0 ? g : null;
   }
 
-  int _computedLineTotalKurus(int grams) {
-    final net = ScaleBarcode.lineTotalKurus(grams, widget.product.sellingPriceKurus);
-    return net + Money.vatFromNet(net, widget.product.vatRate);
-  }
+  int _computedLineTotalKurus(int grams) =>
+      ScaleBarcode.lineTotalKurus(grams, _grossPerKgKurus);
 
   void _switchMode(WeightedEntryMode next) {
     if (_mode == next) return;
