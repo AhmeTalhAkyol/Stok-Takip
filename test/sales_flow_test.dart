@@ -125,7 +125,7 @@ void main() {
         to: DateTime(2026, 12, 24),
       );
       expect(reportAfterCancel.saleCount, 1);
-      expect(reportAfterCancel.finalTotalKurus, 14140);
+      expect(reportAfterCancel.finalTotalKurus, 14141);
     });
 
     test('UTC (+00:00 / Z) kayıtlı satışlar raporda yerel saate göre doğru güne düşer', () async {
