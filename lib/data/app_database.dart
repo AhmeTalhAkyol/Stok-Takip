@@ -19,64 +19,94 @@ class AppDatabase {
       onUpgrade: (db, oldV, newV) async {
         if (oldV < 2) await _createAppState(db);
         if (oldV < 3) {
-          await db.execute(
-            'ALTER TABLE products ADD COLUMN is_weighted INTEGER NOT NULL DEFAULT 0',
+          await _addColumnIfMissing(
+            db,
+            'products',
+            'is_weighted',
+            'INTEGER NOT NULL DEFAULT 0',
           );
         }
         if (oldV < 4) await _createSalesTables(db);
         if (oldV < 5) {
-          await db.execute(
-            'ALTER TABLE products ADD COLUMN vat_rate INTEGER NOT NULL DEFAULT 1',
+          await _addColumnIfMissing(
+            db,
+            'products',
+            'vat_rate',
+            'INTEGER NOT NULL DEFAULT 1',
           );
         }
         if (oldV < 6) {
-          await db.execute(
-            'ALTER TABLE products ADD COLUMN purchase_price_kurus INTEGER NOT NULL DEFAULT 0',
+          await _addColumnIfMissing(
+            db,
+            'products',
+            'purchase_price_kurus',
+            'INTEGER NOT NULL DEFAULT 0',
           );
-          await db.execute(
-            'ALTER TABLE stock_entries ADD COLUMN vat_rate INTEGER NOT NULL DEFAULT 1',
+          await _addColumnIfMissing(
+            db,
+            'stock_entries',
+            'vat_rate',
+            'INTEGER NOT NULL DEFAULT 1',
           );
-          await db.execute(
-            'ALTER TABLE sale_items ADD COLUMN vat_rate INTEGER NOT NULL DEFAULT 1',
+          await _addColumnIfMissing(
+            db,
+            'sale_items',
+            'vat_rate',
+            'INTEGER NOT NULL DEFAULT 1',
           );
-          await db.execute(
-            'ALTER TABLE sale_items ADD COLUMN vat_kurus INTEGER NOT NULL DEFAULT 0',
+          await _addColumnIfMissing(
+            db,
+            'sale_items',
+            'vat_kurus',
+            'INTEGER NOT NULL DEFAULT 0',
           );
         }
         if (oldV < 7) {
-          await db.execute(
-            "ALTER TABLE receipts ADD COLUMN doc_type TEXT NOT NULL DEFAULT 'receipt'",
+          await _addColumnIfMissing(
+            db,
+            'receipts',
+            'doc_type',
+            "TEXT NOT NULL DEFAULT 'receipt'",
           );
         }
         if (oldV < 8) {
           await _createStockAdjustmentsTable(db);
         }
         if (oldV < 9) {
-          await db.execute('ALTER TABLE products ADD COLUMN updated_at TEXT');
-          await db.execute('ALTER TABLE products ADD COLUMN is_dirty INTEGER NOT NULL DEFAULT 0');
-          await db.execute('ALTER TABLE receipts ADD COLUMN is_dirty INTEGER NOT NULL DEFAULT 0');
-          await db.execute(
-            'ALTER TABLE stock_entries ADD COLUMN is_dirty INTEGER NOT NULL DEFAULT 0',
+          await _addColumnIfMissing(db, 'products', 'updated_at', 'TEXT');
+          await _addColumnIfMissing(db, 'products', 'is_dirty', 'INTEGER NOT NULL DEFAULT 0');
+          await _addColumnIfMissing(db, 'receipts', 'is_dirty', 'INTEGER NOT NULL DEFAULT 0');
+          await _addColumnIfMissing(
+            db,
+            'stock_entries',
+            'is_dirty',
+            'INTEGER NOT NULL DEFAULT 0',
           );
         }
         if (oldV < 10) {
-          await db.execute('ALTER TABLE receipts ADD COLUMN photo_local_path TEXT');
-          await db.execute('ALTER TABLE receipts ADD COLUMN photo_url TEXT');
+          await _addColumnIfMissing(db, 'receipts', 'photo_local_path', 'TEXT');
+          await _addColumnIfMissing(db, 'receipts', 'photo_url', 'TEXT');
         }
         if (oldV < 11) {
-          await db.execute('ALTER TABLE sales ADD COLUMN is_cancelled INTEGER NOT NULL DEFAULT 0');
-          await db.execute('ALTER TABLE sales ADD COLUMN cancelled_at TEXT');
-          await db.execute('ALTER TABLE sales ADD COLUMN is_dirty INTEGER NOT NULL DEFAULT 0');
+          await _addColumnIfMissing(db, 'sales', 'is_cancelled', 'INTEGER NOT NULL DEFAULT 0');
+          await _addColumnIfMissing(db, 'sales', 'cancelled_at', 'TEXT');
+          await _addColumnIfMissing(db, 'sales', 'is_dirty', 'INTEGER NOT NULL DEFAULT 0');
         }
         if (oldV < 12) {
-          await db.execute('ALTER TABLE stock_entries ADD COLUMN expiry_date TEXT');
+          await _addColumnIfMissing(db, 'stock_entries', 'expiry_date', 'TEXT');
         }
         if (oldV < 13) {
-          await db.execute(
-            'ALTER TABLE sale_items ADD COLUMN returned_quantity INTEGER NOT NULL DEFAULT 0',
+          await _addColumnIfMissing(
+            db,
+            'sale_items',
+            'returned_quantity',
+            'INTEGER NOT NULL DEFAULT 0',
           );
-          await db.execute(
-            'ALTER TABLE sale_items ADD COLUMN is_dirty INTEGER NOT NULL DEFAULT 0',
+          await _addColumnIfMissing(
+            db,
+            'sale_items',
+            'is_dirty',
+            'INTEGER NOT NULL DEFAULT 0',
           );
           await db.execute('''
             UPDATE sale_items
@@ -88,13 +118,31 @@ class AppDatabase {
           await _createExpensesTable(db);
         }
         if (oldV < 15) {
-          await db.execute(
-            'ALTER TABLE receipts ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0',
+          await _addColumnIfMissing(
+            db,
+            'receipts',
+            'is_deleted',
+            'INTEGER NOT NULL DEFAULT 0',
           );
         }
       },
     );
     return AppDatabase._(db);
+  }
+
+  /// Eski şemalardan yükseltirken sütun zaten oluşturulduysa `duplicate column name`
+  /// hatasını önlemek için önce `PRAGMA table_info` ile kontrol eder.
+  static Future<void> _addColumnIfMissing(
+    Database db,
+    String table,
+    String column,
+    String definition,
+  ) async {
+    final columns = await db.rawQuery('PRAGMA table_info($table)');
+    final exists = columns.any((c) => c['name'] == column);
+    if (!exists) {
+      await db.execute('ALTER TABLE $table ADD COLUMN $column $definition');
+    }
   }
 
   static Future<void> _onCreate(Database db, int version) async {

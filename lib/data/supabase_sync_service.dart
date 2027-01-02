@@ -854,36 +854,23 @@ class SupabaseSyncService extends ChangeNotifier {
         final isWeightedRaw = p['is_weighted'];
         final isWeightedInt =
             isWeightedRaw is bool ? (isWeightedRaw ? 1 : 0) : (isWeightedRaw as int? ?? 0);
-        await txn.rawInsert(
-          '''
-          INSERT INTO products (
-            barcode, name, selling_price_kurus, purchase_price_kurus,
-            current_stock, pack_size, vat_rate, is_weighted, is_active, updated_at, is_dirty
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
-          ON CONFLICT(barcode) DO UPDATE SET
-            name = excluded.name,
-            selling_price_kurus = excluded.selling_price_kurus,
-            purchase_price_kurus = excluded.purchase_price_kurus,
-            current_stock = excluded.current_stock,
-            pack_size = excluded.pack_size,
-            vat_rate = excluded.vat_rate,
-            is_weighted = excluded.is_weighted,
-            is_active = excluded.is_active,
-            updated_at = excluded.updated_at,
-            is_dirty = 0
-          ''',
-          [
-            barcode,
-            p['name'] as String,
-            (p['selling_price_kurus'] as num).toInt(),
-            (p['purchase_price_kurus'] as num?)?.toInt() ?? 0,
-            remoteStock,
-            (p['pack_size'] as num?)?.toInt(),
-            (p['vat_rate'] as num?)?.toInt() ?? 1,
-            isWeightedInt,
-            isActiveInt,
-            (p['updated_at'] as String?) ?? fallbackUtc,
-          ],
+        await _upsertRow(
+          txn,
+          'products',
+          'barcode',
+          barcode,
+          {
+            'name': p['name'] as String,
+            'selling_price_kurus': (p['selling_price_kurus'] as num).toInt(),
+            'purchase_price_kurus': (p['purchase_price_kurus'] as num?)?.toInt() ?? 0,
+            'current_stock': remoteStock,
+            'pack_size': (p['pack_size'] as num?)?.toInt(),
+            'vat_rate': (p['vat_rate'] as num?)?.toInt() ?? 1,
+            'is_weighted': isWeightedInt,
+            'is_active': isActiveInt,
+            'updated_at': (p['updated_at'] as String?) ?? fallbackUtc,
+            'is_dirty': 0,
+          },
         );
       }
 
@@ -902,34 +889,22 @@ class SupabaseSyncService extends ChangeNotifier {
         if (dirtyReceiptIds.contains(id)) continue;
         final isDelRaw = r['is_deleted'];
         final isDelInt = isDelRaw is bool ? (isDelRaw ? 1 : 0) : (isDelRaw as int? ?? 0);
-        await txn.rawInsert(
-          '''
-          INSERT INTO receipts (
-            id, supplier_name, receipt_no, receipt_date,
-            total_amount_kurus, doc_type, photo_local_path, photo_url, is_deleted, is_dirty
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
-          ON CONFLICT(id) DO UPDATE SET
-            supplier_name = excluded.supplier_name,
-            receipt_no = excluded.receipt_no,
-            receipt_date = excluded.receipt_date,
-            total_amount_kurus = excluded.total_amount_kurus,
-            doc_type = excluded.doc_type,
-            photo_local_path = excluded.photo_local_path,
-            photo_url = excluded.photo_url,
-            is_deleted = excluded.is_deleted,
-            is_dirty = 0
-          ''',
-          [
-            id,
-            r['supplier_name'] as String,
-            r['receipt_no'] as String?,
-            DateTime.parse(r['receipt_date'] as String).toLocal().toIso8601String(),
-            (r['total_amount_kurus'] as num).toInt(),
-            (r['doc_type'] as String?) ?? 'receipt',
-            localPhotos[id],
-            r['photo_url'] as String?,
-            isDelInt,
-          ],
+        await _upsertRow(
+          txn,
+          'receipts',
+          'id',
+          id,
+          {
+            'supplier_name': r['supplier_name'] as String,
+            'receipt_no': r['receipt_no'] as String?,
+            'receipt_date': DateTime.parse(r['receipt_date'] as String).toLocal().toIso8601String(),
+            'total_amount_kurus': (r['total_amount_kurus'] as num).toInt(),
+            'doc_type': (r['doc_type'] as String?) ?? 'receipt',
+            'photo_local_path': localPhotos[id],
+            'photo_url': r['photo_url'] as String?,
+            'is_deleted': isDelInt,
+            'is_dirty': 0,
+          },
         );
       }
 
@@ -939,30 +914,20 @@ class SupabaseSyncService extends ChangeNotifier {
       for (final e in entries) {
         final id = e['id'] as String;
         if (dirtyEntryIds.contains(id)) continue;
-        await txn.rawInsert(
-          '''
-          INSERT INTO stock_entries (
-            id, receipt_id, barcode, quantity,
-            unit_purchase_price_kurus, vat_rate, expiry_date, is_dirty
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, 0)
-          ON CONFLICT(id) DO UPDATE SET
-            receipt_id = excluded.receipt_id,
-            barcode = excluded.barcode,
-            quantity = excluded.quantity,
-            unit_purchase_price_kurus = excluded.unit_purchase_price_kurus,
-            vat_rate = excluded.vat_rate,
-            expiry_date = excluded.expiry_date,
-            is_dirty = 0
-          ''',
-          [
-            id,
-            e['receipt_id'] as String,
-            e['barcode'] as String,
-            (e['quantity'] as num).toInt(),
-            (e['unit_purchase_price_kurus'] as num).toInt(),
-            (e['vat_rate'] as num?)?.toInt() ?? 1,
-            e['expiry_date'] as String?,
-          ],
+        await _upsertRow(
+          txn,
+          'stock_entries',
+          'id',
+          id,
+          {
+            'receipt_id': e['receipt_id'] as String,
+            'barcode': e['barcode'] as String,
+            'quantity': (e['quantity'] as num).toInt(),
+            'unit_purchase_price_kurus': (e['unit_purchase_price_kurus'] as num).toInt(),
+            'vat_rate': (e['vat_rate'] as num?)?.toInt() ?? 1,
+            'expiry_date': e['expiry_date'] as String?,
+            'is_dirty': 0,
+          },
         );
       }
 
@@ -975,34 +940,23 @@ class SupabaseSyncService extends ChangeNotifier {
         final isCancelledInt = isCancelledRaw is bool
             ? (isCancelledRaw ? 1 : 0)
             : (isCancelledRaw as int? ?? 0);
-        await txn.rawInsert(
-          '''
-          INSERT INTO sales (
-            id, sale_date, payment_method, subtotal_kurus,
-            final_total_kurus, price_adjustment_kurus, is_cancelled, cancelled_at, is_dirty
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
-          ON CONFLICT(id) DO UPDATE SET
-            sale_date = excluded.sale_date,
-            payment_method = excluded.payment_method,
-            subtotal_kurus = excluded.subtotal_kurus,
-            final_total_kurus = excluded.final_total_kurus,
-            price_adjustment_kurus = excluded.price_adjustment_kurus,
-            is_cancelled = excluded.is_cancelled,
-            cancelled_at = excluded.cancelled_at,
-            is_dirty = 0
-          ''',
-          [
-            id,
-            DateTime.parse(s['sale_date'] as String).toLocal().toIso8601String(),
-            s['payment_method'] as String,
-            (s['subtotal_kurus'] as num).toInt(),
-            (s['final_total_kurus'] as num).toInt(),
-            (s['price_adjustment_kurus'] as num).toInt(),
-            isCancelledInt,
-            s['cancelled_at'] == null
+        await _upsertRow(
+          txn,
+          'sales',
+          'id',
+          id,
+          {
+            'sale_date': DateTime.parse(s['sale_date'] as String).toLocal().toIso8601String(),
+            'payment_method': s['payment_method'] as String,
+            'subtotal_kurus': (s['subtotal_kurus'] as num).toInt(),
+            'final_total_kurus': (s['final_total_kurus'] as num).toInt(),
+            'price_adjustment_kurus': (s['price_adjustment_kurus'] as num).toInt(),
+            'is_cancelled': isCancelledInt,
+            'cancelled_at': s['cancelled_at'] == null
                 ? null
                 : DateTime.parse(s['cancelled_at'] as String).toLocal().toIso8601String(),
-          ],
+            'is_dirty': 0,
+          },
         );
       }
 
@@ -1015,36 +969,23 @@ class SupabaseSyncService extends ChangeNotifier {
         final isWeightedRaw = si['is_weighted'];
         final isWeightedInt =
             isWeightedRaw is bool ? (isWeightedRaw ? 1 : 0) : (isWeightedRaw as int? ?? 0);
-        await txn.rawInsert(
-          '''
-          INSERT INTO sale_items (
-            id, sale_id, barcode, quantity, is_weighted,
-            unit_price_kurus, line_total_kurus, vat_rate, vat_kurus, returned_quantity, is_dirty
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
-          ON CONFLICT(id) DO UPDATE SET
-            sale_id = excluded.sale_id,
-            barcode = excluded.barcode,
-            quantity = excluded.quantity,
-            is_weighted = excluded.is_weighted,
-            unit_price_kurus = excluded.unit_price_kurus,
-            line_total_kurus = excluded.line_total_kurus,
-            vat_rate = excluded.vat_rate,
-            vat_kurus = excluded.vat_kurus,
-            returned_quantity = excluded.returned_quantity,
-            is_dirty = 0
-          ''',
-          [
-            id,
-            si['sale_id'] as String,
-            si['barcode'] as String,
-            (si['quantity'] as num).toInt(),
-            isWeightedInt,
-            (si['unit_price_kurus'] as num).toInt(),
-            (si['line_total_kurus'] as num).toInt(),
-            (si['vat_rate'] as num?)?.toInt() ?? 1,
-            (si['vat_kurus'] as num?)?.toInt() ?? 0,
-            (si['returned_quantity'] as num?)?.toInt() ?? 0,
-          ],
+        await _upsertRow(
+          txn,
+          'sale_items',
+          'id',
+          id,
+          {
+            'sale_id': si['sale_id'] as String,
+            'barcode': si['barcode'] as String,
+            'quantity': (si['quantity'] as num).toInt(),
+            'is_weighted': isWeightedInt,
+            'unit_price_kurus': (si['unit_price_kurus'] as num).toInt(),
+            'line_total_kurus': (si['line_total_kurus'] as num).toInt(),
+            'vat_rate': (si['vat_rate'] as num?)?.toInt() ?? 1,
+            'vat_kurus': (si['vat_kurus'] as num?)?.toInt() ?? 0,
+            'returned_quantity': (si['returned_quantity'] as num?)?.toInt() ?? 0,
+            'is_dirty': 0,
+          },
         );
       }
 
@@ -1070,29 +1011,20 @@ class SupabaseSyncService extends ChangeNotifier {
         if (dirtyExpenseIds.contains(id)) continue;
         final isDelRaw = ex['is_deleted'];
         final isDelInt = isDelRaw is bool ? (isDelRaw ? 1 : 0) : (isDelRaw as int? ?? 0);
-        await txn.rawInsert(
-          '''
-          INSERT INTO expenses (
-            id, expense_date, category, amount_kurus, payment_method, note, is_deleted, is_dirty
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, 0)
-          ON CONFLICT(id) DO UPDATE SET
-            expense_date = excluded.expense_date,
-            category = excluded.category,
-            amount_kurus = excluded.amount_kurus,
-            payment_method = excluded.payment_method,
-            note = excluded.note,
-            is_deleted = excluded.is_deleted,
-            is_dirty = 0
-          ''',
-          [
-            id,
-            DateTime.parse(ex['expense_date'] as String).toLocal().toIso8601String(),
-            ex['category'] as String,
-            (ex['amount_kurus'] as num).toInt(),
-            (ex['payment_method'] as String?) ?? 'cash',
-            ex['note'] as String?,
-            isDelInt,
-          ],
+        await _upsertRow(
+          txn,
+          'expenses',
+          'id',
+          id,
+          {
+            'expense_date': DateTime.parse(ex['expense_date'] as String).toLocal().toIso8601String(),
+            'category': ex['category'] as String,
+            'amount_kurus': (ex['amount_kurus'] as num).toInt(),
+            'payment_method': (ex['payment_method'] as String?) ?? 'cash',
+            'note': ex['note'] as String?,
+            'is_deleted': isDelInt,
+            'is_dirty': 0,
+          },
         );
       }
 
@@ -1143,6 +1075,27 @@ class SupabaseSyncService extends ChangeNotifier {
     await _saveLastPullScope(isAdmin ? 'admin' : 'cashier');
 
     return (products.length, receipts.length, entries.length, sales.length);
+  }
+
+  /// Eski Android sürümlerindeki SQLite (< 3.24, ör. Android 8/9) `ON CONFLICT ... DO UPDATE`
+  /// sözdizimini desteklemediği için foreign key'leri ve `ON DELETE CASCADE` ilişkisini
+  /// bozmadan (DELETE yapmadan) işlem içi `UPDATE -> yoksa INSERT` ile upsert yapar.
+  Future<void> _upsertRow(
+    Transaction txn,
+    String table,
+    String pkColumn,
+    Object pkValue,
+    Map<String, Object?> values,
+  ) async {
+    final updated = await txn.update(
+      table,
+      values,
+      where: '$pkColumn = ?',
+      whereArgs: [pkValue],
+    );
+    if (updated == 0) {
+      await txn.insert(table, {pkColumn: pkValue, ...values});
+    }
   }
 
   Future<List<Map<String, dynamic>>> _fetchTableOptional(

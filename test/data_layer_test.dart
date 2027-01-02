@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:stok_takip/core/money.dart';
 import 'package:stok_takip/data/app_database.dart';
@@ -92,6 +95,72 @@ void main() {
       await products.insert(const Product(barcode: '2', name: 'ŞEKER 1 kg'));
       expect((await products.search('seker')).length, 1);
       expect((await products.search('şeker')).length, 1);
+    });
+
+    test('eski v1 veritabanından v15 yükseltmesi hatasız tamamlanır', () async {
+      final tempDir = await Directory.systemTemp.createTemp('stok_takip_upgrade_test_');
+      try {
+        final dbPath = p.join(tempDir.path, 'legacy_v1.db');
+        final legacyDb = await openDatabase(
+          dbPath,
+          version: 1,
+          onCreate: (d, _) async {
+            await d.execute('''
+              CREATE TABLE products (
+                barcode TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                selling_price_kurus INTEGER NOT NULL DEFAULT 0,
+                current_stock INTEGER NOT NULL DEFAULT 0,
+                pack_size INTEGER,
+                is_active INTEGER NOT NULL DEFAULT 1
+              )''');
+            await d.execute('''
+              CREATE TABLE receipts (
+                id TEXT PRIMARY KEY,
+                supplier_name TEXT NOT NULL,
+                receipt_no TEXT,
+                receipt_date TEXT NOT NULL,
+                total_amount_kurus INTEGER NOT NULL
+              )''');
+            await d.execute('''
+              CREATE TABLE stock_entries (
+                id TEXT PRIMARY KEY,
+                receipt_id TEXT NOT NULL REFERENCES receipts(id),
+                barcode TEXT NOT NULL REFERENCES products(barcode),
+                quantity INTEGER NOT NULL,
+                unit_purchase_price_kurus INTEGER NOT NULL
+              )''');
+            await d.insert('products', {
+              'barcode': '8690000000001',
+              'name': 'Eski Ürün',
+              'selling_price_kurus': 1500,
+              'current_stock': 5,
+              'is_active': 1,
+            });
+          },
+        );
+        await legacyDb.close();
+
+        final upgraded = await AppDatabase.open(path: dbPath);
+        try {
+          final repo = ProductRepository(upgraded);
+          final prod = await repo.getByBarcode('8690000000001');
+          expect(prod, isNotNull);
+          expect(prod!.name, 'Eski Ürün');
+          expect(prod.currentStock, 5);
+          expect(prod.vatRate, 1);
+          expect(prod.isWeighted, isFalse);
+          expect(await upgraded.db.query('sales'), isEmpty);
+          expect(await upgraded.db.query('sale_items'), isEmpty);
+          expect(await upgraded.db.query('expenses'), isEmpty);
+        } finally {
+          await upgraded.close();
+        }
+      } finally {
+        if (tempDir.existsSync()) {
+          await tempDir.delete(recursive: true);
+        }
+      }
     });
   });
 }
