@@ -9,14 +9,21 @@ class SaleCheckoutResult {
   const SaleCheckoutResult({
     required this.paymentMethod,
     required this.finalTotalKurus,
-  });
+    int? cashAmountKurus,
+    int? cardAmountKurus,
+  })  : cashAmountKurus = cashAmountKurus ??
+            (paymentMethod == PaymentMethod.cash ? finalTotalKurus : 0),
+        cardAmountKurus = cardAmountKurus ??
+            (paymentMethod == PaymentMethod.card ? finalTotalKurus : 0);
 
   final PaymentMethod paymentMethod;
   final int finalTotalKurus;
+  final int cashAmountKurus;
+  final int cardAmountKurus;
 }
 
 /// Satış onay pop-up'ı: ürün sayısı, toplam, yuvarlama / son fiyat değiştirme ve
-/// Nakit / Kredi Kartı seçimi.
+/// Nakit / Kredi Kartı / Parçalı (Nakit + Kart) seçimi.
 Future<SaleCheckoutResult?> showSaleCheckoutDialog(
   BuildContext context, {
   required SaleCart cart,
@@ -38,22 +45,86 @@ class SaleCheckoutDialog extends StatefulWidget {
 
 class _SaleCheckoutDialogState extends State<SaleCheckoutDialog> {
   late final TextEditingController _finalPrice;
+  late final TextEditingController _cashCtrl;
+  late final TextEditingController _cardCtrl;
   PaymentMethod _payment = PaymentMethod.cash;
+  bool _updatingSplit = false;
 
   int get _subtotal => widget.cart.subtotalKurus;
   int? get _parsedFinal => Money.parseToKurus(_finalPrice.text);
+  int? get _parsedCash => _cashCtrl.text.trim().isEmpty ? 0 : Money.parseToKurus(_cashCtrl.text);
+  int? get _parsedCard => _cardCtrl.text.trim().isEmpty ? 0 : Money.parseToKurus(_cardCtrl.text);
 
   @override
   void initState() {
     super.initState();
     _finalPrice = TextEditingController(text: Money.format(_subtotal));
-    _finalPrice.addListener(() => setState(() {}));
+    _cashCtrl = TextEditingController();
+    _cardCtrl = TextEditingController();
+    _finalPrice.addListener(_onFinalPriceChanged);
   }
 
   @override
   void dispose() {
+    _finalPrice.removeListener(_onFinalPriceChanged);
     _finalPrice.dispose();
+    _cashCtrl.dispose();
+    _cardCtrl.dispose();
     super.dispose();
+  }
+
+  void _onFinalPriceChanged() {
+    if (_payment == PaymentMethod.split && !_updatingSplit) {
+      final total = _parsedFinal;
+      if (total != null && total >= 0) {
+        final currentCash = (_parsedCash ?? 0).clamp(0, total);
+        _setSplitValues(cash: currentCash, card: total - currentCash);
+      }
+    }
+    setState(() {});
+  }
+
+  void _setSplitValues({required int cash, required int card}) {
+    _updatingSplit = true;
+    _cashCtrl.text = Money.format(cash);
+    _cardCtrl.text = Money.format(card);
+    _updatingSplit = false;
+  }
+
+  void _onPaymentChanged(PaymentMethod next) {
+    setState(() {
+      _payment = next;
+      if (next == PaymentMethod.split) {
+        final total = _parsedFinal ?? _subtotal;
+        // Varsayılan: yarı yarıya (tam liraya yuvarlanmış nakit + kalan kart)
+        final halfCash = ((total ~/ 2) ~/ 100) * 100;
+        _setSplitValues(cash: halfCash, card: total - halfCash);
+      }
+    });
+  }
+
+  void _onCashEdited(String value) {
+    if (_updatingSplit) return;
+    final total = _parsedFinal;
+    final cash = value.trim().isEmpty ? 0 : Money.parseToKurus(value);
+    if (total != null && cash != null && cash >= 0 && cash <= total) {
+      _updatingSplit = true;
+      _cardCtrl.text = Money.format(total - cash);
+      _updatingSplit = false;
+    }
+    setState(() {});
+  }
+
+  void _onCardEdited(String value) {
+    if (_updatingSplit) return;
+    final total = _parsedFinal;
+    final card = value.trim().isEmpty ? 0 : Money.parseToKurus(value);
+    if (total != null && card != null && card >= 0 && card <= total) {
+      _updatingSplit = true;
+      _cashCtrl.text = Money.format(total - card);
+      _updatingSplit = false;
+    }
+    setState(() {});
   }
 
   void _setFinalKurus(int kurus) {
@@ -98,6 +169,25 @@ class _SaleCheckoutDialogState extends State<SaleCheckoutDialog> {
     final flattenTargets = _flattenTargets();
     final discountSteps = _quickDiscountSteps();
 
+    final isSplit = _payment == PaymentMethod.split;
+    final cashKurus = _parsedCash;
+    final cardKurus = _parsedCard;
+    String? splitError;
+    if (isSplit && finalKurus != null) {
+      if (cashKurus == null || cardKurus == null) {
+        splitError = 'Geçerli bir nakit ve kart tutarı girin.';
+      } else if (cashKurus < 0 || cardKurus < 0) {
+        splitError = 'Tutarlar 0\'dan küçük olamaz.';
+      } else if (cashKurus + cardKurus != finalKurus) {
+        splitError =
+            'Nakit + Kart toplamı (${Money.format(cashKurus + cardKurus, withSymbol: true)}) '
+            'son fiyatla (${Money.format(finalKurus, withSymbol: true)}) eşleşmiyor.';
+      }
+    }
+    final canConfirm = finalKurus != null &&
+        finalKurus >= 0 &&
+        (!isSplit || (cashKurus != null && cardKurus != null && splitError == null));
+
     return AlertDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
       title: const Text('Satışı Onayla'),
@@ -131,6 +221,7 @@ class _SaleCheckoutDialogState extends State<SaleCheckoutDialog> {
               Text('Ödeme yöntemi', style: theme.textTheme.labelLarge),
               const SizedBox(height: 6),
               SegmentedButton<PaymentMethod>(
+                showSelectedIcon: false,
                 segments: const [
                   ButtonSegment(
                     value: PaymentMethod.cash,
@@ -142,10 +233,62 @@ class _SaleCheckoutDialogState extends State<SaleCheckoutDialog> {
                     label: Text('Kredi Kartı'),
                     icon: Icon(Icons.credit_card),
                   ),
+                  ButtonSegment(
+                    value: PaymentMethod.split,
+                    label: Text('Parçalı'),
+                    icon: Icon(Icons.call_split),
+                  ),
                 ],
                 selected: {_payment},
-                onSelectionChanged: (s) => setState(() => _payment = s.first),
+                onSelectionChanged: (s) => _onPaymentChanged(s.first),
               ),
+              if (isSplit) ...[
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _cashCtrl,
+                        onChanged: _onCashEdited,
+                        onTap: () => _cashCtrl.selection =
+                            TextSelection(baseOffset: 0, extentOffset: _cashCtrl.text.length),
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+                        decoration: const InputDecoration(
+                          labelText: 'Nakit',
+                          suffixText: '₺',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: _cardCtrl,
+                        onChanged: _onCardEdited,
+                        onTap: () => _cardCtrl.selection =
+                            TextSelection(baseOffset: 0, extentOffset: _cardCtrl.text.length),
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+                        decoration: const InputDecoration(
+                          labelText: 'Kredi Kartı',
+                          suffixText: '₺',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (splitError != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    splitError,
+                    style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error),
+                  ),
+                ],
+              ],
               const SizedBox(height: 14),
               Text('Fiyat Düzleme / Değiştirme', style: theme.textTheme.labelLarge),
               const SizedBox(height: 6),
@@ -211,15 +354,34 @@ class _SaleCheckoutDialogState extends State<SaleCheckoutDialog> {
           child: const Text('Vazgeç'),
         ),
         FilledButton.icon(
-          onPressed: finalKurus == null || finalKurus < 0
+          onPressed: !canConfirm
               ? null
-              : () => Navigator.pop(
+              : () {
+                  PaymentMethod method = _payment;
+                  int cashAmt = finalKurus;
+                  int cardAmt = 0;
+                  if (isSplit) {
+                    cashAmt = cashKurus!;
+                    cardAmt = cardKurus!;
+                    if (cashAmt == 0 && cardAmt > 0) {
+                      method = PaymentMethod.card;
+                    } else if (cardAmt == 0) {
+                      method = PaymentMethod.cash;
+                    }
+                  } else if (_payment == PaymentMethod.card) {
+                    cashAmt = 0;
+                    cardAmt = finalKurus;
+                  }
+                  Navigator.pop(
                     context,
                     SaleCheckoutResult(
-                      paymentMethod: _payment,
+                      paymentMethod: method,
                       finalTotalKurus: finalKurus,
+                      cashAmountKurus: cashAmt,
+                      cardAmountKurus: cardAmt,
                     ),
-                  ),
+                  );
+                },
           icon: const Icon(Icons.check),
           label: Text(
             finalKurus == null

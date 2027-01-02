@@ -300,14 +300,18 @@ class ReceiptEntryDetail {
 
 enum PaymentMethod {
   cash('cash', 'Nakit'),
-  card('card', 'Kredi Kartı');
+  card('card', 'Kredi Kartı'),
+  split('split', 'Nakit + Kart');
 
   const PaymentMethod(this.dbValue, this.label);
   final String dbValue;
   final String label;
 
-  static PaymentMethod fromDb(String v) =>
-      v == 'card' ? PaymentMethod.card : PaymentMethod.cash;
+  static PaymentMethod fromDb(String v) => switch (v) {
+        'card' => PaymentMethod.card,
+        'split' => PaymentMethod.split,
+        _ => PaymentMethod.cash,
+      };
 }
 
 class Sale {
@@ -317,6 +321,8 @@ class Sale {
   final int subtotalKurus;
   final int finalTotalKurus;
   final int priceAdjustmentKurus; // finalTotalKurus - subtotalKurus
+  final int cashAmountKurus;
+  final int cardAmountKurus;
   final bool isCancelled;
   final DateTime? cancelledAt;
 
@@ -327,22 +333,49 @@ class Sale {
     required this.subtotalKurus,
     required this.finalTotalKurus,
     required this.priceAdjustmentKurus,
+    int? cashAmountKurus,
+    int? cardAmountKurus,
     this.isCancelled = false,
     this.cancelledAt,
-  });
+  })  : cashAmountKurus = cashAmountKurus ??
+            (paymentMethod == PaymentMethod.cash ? finalTotalKurus : 0),
+        cardAmountKurus = cardAmountKurus ??
+            (paymentMethod == PaymentMethod.card ? finalTotalKurus : 0);
 
-  factory Sale.fromMap(Map<String, Object?> m) => Sale(
-        id: m['id'] as String,
-        saleDate: DateTime.parse(m['sale_date'] as String).toLocal(),
-        paymentMethod: PaymentMethod.fromDb(m['payment_method'] as String),
-        subtotalKurus: m['subtotal_kurus'] as int,
-        finalTotalKurus: m['final_total_kurus'] as int,
-        priceAdjustmentKurus: m['price_adjustment_kurus'] as int,
-        isCancelled: ((m['is_cancelled'] as int?) ?? 0) == 1,
-        cancelledAt: m['cancelled_at'] == null
-            ? null
-            : DateTime.parse(m['cancelled_at'] as String).toLocal(),
-      );
+  bool get isSplitPayment =>
+      paymentMethod == PaymentMethod.split || (cashAmountKurus > 0 && cardAmountKurus > 0);
+
+  String get paymentSummary => isSplitPayment
+      ? 'Nakit ${Money.format(cashAmountKurus, withSymbol: true)} + Kart ${Money.format(cardAmountKurus, withSymbol: true)}'
+      : paymentMethod.label;
+
+  factory Sale.fromMap(Map<String, Object?> m) {
+    final method = PaymentMethod.fromDb(m['payment_method'] as String);
+    final finalTotal = m['final_total_kurus'] as int;
+    final rawCash = (m['cash_amount_kurus'] as num?)?.toInt();
+    final rawCard = (m['card_amount_kurus'] as num?)?.toInt();
+    final hasExplicitAmounts = (rawCash != null && rawCash > 0) || (rawCard != null && rawCard > 0);
+    final cashAmt = hasExplicitAmounts
+        ? (rawCash ?? 0)
+        : (method == PaymentMethod.cash ? finalTotal : 0);
+    final cardAmt = hasExplicitAmounts
+        ? (rawCard ?? 0)
+        : (method == PaymentMethod.card ? finalTotal : 0);
+    return Sale(
+      id: m['id'] as String,
+      saleDate: DateTime.parse(m['sale_date'] as String).toLocal(),
+      paymentMethod: method,
+      subtotalKurus: m['subtotal_kurus'] as int,
+      finalTotalKurus: finalTotal,
+      priceAdjustmentKurus: m['price_adjustment_kurus'] as int,
+      cashAmountKurus: cashAmt,
+      cardAmountKurus: cardAmt,
+      isCancelled: ((m['is_cancelled'] as int?) ?? 0) == 1,
+      cancelledAt: m['cancelled_at'] == null
+          ? null
+          : DateTime.parse(m['cancelled_at'] as String).toLocal(),
+    );
+  }
 
   Map<String, Object?> toMap() => {
         'id': id,
@@ -351,6 +384,8 @@ class Sale {
         'subtotal_kurus': subtotalKurus,
         'final_total_kurus': finalTotalKurus,
         'price_adjustment_kurus': priceAdjustmentKurus,
+        'cash_amount_kurus': cashAmountKurus,
+        'card_amount_kurus': cardAmountKurus,
         'is_cancelled': isCancelled ? 1 : 0,
         'cancelled_at': cancelledAt?.toIso8601String(),
       };

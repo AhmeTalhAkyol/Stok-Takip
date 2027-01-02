@@ -235,20 +235,47 @@ class SaleCart extends ChangeNotifier {
   (Sale, List<SaleItem>) toRecords({
     required PaymentMethod paymentMethod,
     required int finalTotalKurus,
+    int? cashAmountKurus,
+    int? cardAmountKurus,
     DateTime? now,
   }) {
     final saleId = _uuid.v4();
-    final isCash = paymentMethod == PaymentMethod.cash;
+    int resolvedCash;
+    int resolvedCard;
+    PaymentMethod resolvedMethod = paymentMethod;
+
+    if (paymentMethod == PaymentMethod.split) {
+      resolvedCash = (cashAmountKurus ?? 0).clamp(0, finalTotalKurus);
+      resolvedCard = (cardAmountKurus ?? (finalTotalKurus - resolvedCash)).clamp(0, finalTotalKurus);
+      if (resolvedCash + resolvedCard != finalTotalKurus) {
+        resolvedCard = finalTotalKurus - resolvedCash;
+      }
+      if (resolvedCash == 0 && resolvedCard > 0) {
+        resolvedMethod = PaymentMethod.card;
+      } else if (resolvedCard == 0) {
+        resolvedMethod = PaymentMethod.cash;
+      }
+    } else if (paymentMethod == PaymentMethod.card) {
+      resolvedCash = 0;
+      resolvedCard = finalTotalKurus;
+    } else {
+      resolvedCash = finalTotalKurus;
+      resolvedCard = 0;
+    }
+
     // Satış tutarı Nakit de olsa Kredi Kartı da olsa her zaman KDV dahil fiyattan hesaplanır;
     // Nakit satışlar gün sonu KDV toplamına dahil edilmez (vatKurus = 0).
+    // Parçalı ödemede KDV, Kredi Kartı ile ödenen pay oranında yansıtılır.
     final subtotal = subtotalKurus;
     final sale = Sale(
       id: saleId,
       saleDate: now ?? TrustedClock.now(),
-      paymentMethod: paymentMethod,
+      paymentMethod: resolvedMethod,
       subtotalKurus: subtotal,
       finalTotalKurus: finalTotalKurus,
       priceAdjustmentKurus: finalTotalKurus - subtotal,
+      cashAmountKurus: resolvedCash,
+      cardAmountKurus: resolvedCard,
     );
     final items = [
       for (final l in _lines)
@@ -260,8 +287,12 @@ class SaleCart extends ChangeNotifier {
           isWeighted: l.isWeighted,
           unitPriceKurus: l.unitPriceKurus,
           lineTotalKurus: l.lineTotalKurus,
-          vatRate: isCash ? 0 : l.vatRate,
-          vatKurus: isCash ? 0 : l.vatKurus,
+          vatRate: resolvedCard == 0 ? 0 : l.vatRate,
+          vatKurus: resolvedCard == 0
+              ? 0
+              : (resolvedCash == 0 || finalTotalKurus <= 0
+                  ? l.vatKurus
+                  : (l.vatKurus * resolvedCard + finalTotalKurus ~/ 2) ~/ finalTotalKurus),
         ),
     ];
     return (sale, items);

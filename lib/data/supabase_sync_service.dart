@@ -580,18 +580,27 @@ class SupabaseSyncService extends ChangeNotifier {
     if (sales.isNotEmpty) {
       final cleanSales = [for (final s in sales) if (((s['is_dirty'] as int?) ?? 0) == 0) s];
       final dirtySales = [for (final s in sales) if (((s['is_dirty'] as int?) ?? 0) == 1) s];
-      Map<String, Object?> mapSale(Map<String, Object?> s) => {
-            'id': s['id'],
-            'sale_date': DateTime.parse(s['sale_date'] as String).toUtc().toIso8601String(),
-            'payment_method': s['payment_method'],
-            'subtotal_kurus': s['subtotal_kurus'],
-            'final_total_kurus': s['final_total_kurus'],
-            'price_adjustment_kurus': s['price_adjustment_kurus'],
-            'is_cancelled': ((s['is_cancelled'] as int?) ?? 0) == 1,
-            'cancelled_at': s['cancelled_at'] == null
-                ? null
-                : DateTime.parse(s['cancelled_at'] as String).toUtc().toIso8601String(),
-          };
+      Map<String, Object?> mapSale(Map<String, Object?> s) {
+        final fin = (s['final_total_kurus'] as num).toInt();
+        final method = s['payment_method'] as String;
+        final rawCash = (s['cash_amount_kurus'] as num?)?.toInt() ?? 0;
+        final rawCard = (s['card_amount_kurus'] as num?)?.toInt() ?? 0;
+        final hasAmounts = rawCash > 0 || rawCard > 0;
+        return {
+          'id': s['id'],
+          'sale_date': DateTime.parse(s['sale_date'] as String).toUtc().toIso8601String(),
+          'payment_method': method,
+          'subtotal_kurus': s['subtotal_kurus'],
+          'final_total_kurus': fin,
+          'price_adjustment_kurus': s['price_adjustment_kurus'],
+          'cash_amount_kurus': hasAmounts ? rawCash : (method == 'cash' ? fin : 0),
+          'card_amount_kurus': hasAmounts ? rawCard : (method == 'card' ? fin : 0),
+          'is_cancelled': ((s['is_cancelled'] as int?) ?? 0) == 1,
+          'cancelled_at': s['cancelled_at'] == null
+              ? null
+              : DateTime.parse(s['cancelled_at'] as String).toUtc().toIso8601String(),
+        };
+      }
       if (cleanSales.isNotEmpty) {
         await _postRows(
           config,
@@ -800,11 +809,24 @@ class SupabaseSyncService extends ChangeNotifier {
             accessToken: accessToken,
           )
         : const <Map<String, dynamic>>[];
-    final sales = await _fetchTableOptional(
-      config,
-      'sales?select=id,sale_date,payment_method,subtotal_kurus,final_total_kurus,price_adjustment_kurus,is_cancelled,cancelled_at&order=id.asc',
-      accessToken: accessToken,
-    );
+    List<Map<String, dynamic>> sales;
+    try {
+      sales = await _fetchTableOptional(
+        config,
+        'sales?select=id,sale_date,payment_method,subtotal_kurus,final_total_kurus,price_adjustment_kurus,cash_amount_kurus,card_amount_kurus,is_cancelled,cancelled_at&order=id.asc',
+        accessToken: accessToken,
+      );
+    } on _SupabaseHttpException catch (e) {
+      // Eski Supabase şemasında cash_amount_kurus/card_amount_kurus sütunu henüz yoksa geriye dönük çek.
+      final missingCol = e.statusCode == 400 &&
+          (e.body.contains('42703') || e.body.contains('cash_amount_kurus'));
+      if (!missingCol) rethrow;
+      sales = await _fetchTableOptional(
+        config,
+        'sales?select=id,sale_date,payment_method,subtotal_kurus,final_total_kurus,price_adjustment_kurus,is_cancelled,cancelled_at&order=id.asc',
+        accessToken: accessToken,
+      );
+    }
     final saleItems = await _fetchTableOptional(
       config,
       'sale_items?select=id,sale_id,barcode,quantity,is_weighted,unit_price_kurus,line_total_kurus,vat_rate,vat_kurus,returned_quantity&order=id.asc',
@@ -940,6 +962,11 @@ class SupabaseSyncService extends ChangeNotifier {
         final isCancelledInt = isCancelledRaw is bool
             ? (isCancelledRaw ? 1 : 0)
             : (isCancelledRaw as int? ?? 0);
+        final method = s['payment_method'] as String;
+        final fin = (s['final_total_kurus'] as num).toInt();
+        final rawCash = (s['cash_amount_kurus'] as num?)?.toInt();
+        final rawCard = (s['card_amount_kurus'] as num?)?.toInt();
+        final hasAmounts = (rawCash != null && rawCash > 0) || (rawCard != null && rawCard > 0);
         await _upsertRow(
           txn,
           'sales',
@@ -947,10 +974,12 @@ class SupabaseSyncService extends ChangeNotifier {
           id,
           {
             'sale_date': DateTime.parse(s['sale_date'] as String).toLocal().toIso8601String(),
-            'payment_method': s['payment_method'] as String,
+            'payment_method': method,
             'subtotal_kurus': (s['subtotal_kurus'] as num).toInt(),
-            'final_total_kurus': (s['final_total_kurus'] as num).toInt(),
+            'final_total_kurus': fin,
             'price_adjustment_kurus': (s['price_adjustment_kurus'] as num).toInt(),
+            'cash_amount_kurus': hasAmounts ? (rawCash ?? 0) : (method == 'cash' ? fin : 0),
+            'card_amount_kurus': hasAmounts ? (rawCard ?? 0) : (method == 'card' ? fin : 0),
             'is_cancelled': isCancelledInt,
             'cancelled_at': s['cancelled_at'] == null
                 ? null

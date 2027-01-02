@@ -326,6 +326,8 @@ class _SalesScreenState extends State<SalesScreen> {
       final (sale, items) = _cart.toRecords(
         paymentMethod: res.paymentMethod,
         finalTotalKurus: res.finalTotalKurus,
+        cashAmountKurus: res.cashAmountKurus,
+        cardAmountKurus: res.cardAmountKurus,
       );
       await salesRepo.recordSale(sale, items);
       _cart.clear();
@@ -336,7 +338,7 @@ class _SalesScreenState extends State<SalesScreen> {
         SnackBar(
           content: Text(
             'Satış tamamlandı: ${Money.format(sale.finalTotalKurus, withSymbol: true)} '
-            '(${sale.paymentMethod.label})',
+            '(${sale.paymentSummary})',
           ),
         ),
       );

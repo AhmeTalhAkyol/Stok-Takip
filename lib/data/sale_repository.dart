@@ -67,6 +67,8 @@ class SaleRepository {
         subtotal_kurus,
         final_total_kurus,
         price_adjustment_kurus,
+        COALESCE(cash_amount_kurus, 0) AS cash_amount_kurus,
+        COALESCE(card_amount_kurus, 0) AS card_amount_kurus,
         COALESCE(is_cancelled, 0) AS is_cancelled
       FROM sales
       WHERE sale_date >= ? AND sale_date < ?
@@ -92,7 +94,12 @@ class SaleRepository {
       finalTotalKurus += fin;
       totalAdjustmentKurus += adj;
       if (adj != 0) adjustedSaleCount++;
-      if (s['payment_method'] == 'card') {
+      final rawCash = (s['cash_amount_kurus'] as num?)?.toInt() ?? 0;
+      final rawCard = (s['card_amount_kurus'] as num?)?.toInt() ?? 0;
+      if (rawCash > 0 || rawCard > 0) {
+        cashTotalKurus += rawCash;
+        cardTotalKurus += rawCard;
+      } else if (s['payment_method'] == 'card') {
         cardTotalKurus += fin;
       } else {
         cashTotalKurus += fin;
@@ -405,12 +412,32 @@ class SaleRepository {
         final oldFin = (saleRow['final_total_kurus'] as num).toInt();
         final newSub = (oldSub - returnedAmount).clamp(0, oldSub);
         final newFin = (oldFin - returnedAmount).clamp(0, oldFin);
+        final payMethod = saleRow['payment_method'] as String;
+        final oldCash = (saleRow['cash_amount_kurus'] as num?)?.toInt() ??
+            (payMethod == 'cash' ? oldFin : 0);
+        int newCash;
+        int newCard;
+        if (payMethod == 'card') {
+          newCash = 0;
+          newCard = newFin;
+        } else if (payMethod == 'cash') {
+          newCash = newFin;
+          newCard = 0;
+        } else if (oldFin > 0) {
+          newCash = ((oldCash * newFin + oldFin ~/ 2) ~/ oldFin).clamp(0, newFin);
+          newCard = newFin - newCash;
+        } else {
+          newCash = 0;
+          newCard = 0;
+        }
         await txn.update(
           'sales',
           {
             'subtotal_kurus': newSub,
             'final_total_kurus': newFin,
             'price_adjustment_kurus': newFin - newSub,
+            'cash_amount_kurus': newCash,
+            'card_amount_kurus': newCard,
             'is_dirty': 1,
           },
           where: 'id = ?',

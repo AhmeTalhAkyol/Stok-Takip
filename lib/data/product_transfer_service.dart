@@ -1009,6 +1009,10 @@ class ProductTransferService {
       }
       for (final s in sales) {
         final row = Map<String, Object?>.from(s);
+        final fin = (row['final_total_kurus'] as num?)?.toInt() ?? 0;
+        final method = (row['payment_method'] as String?) ?? 'cash';
+        row['cash_amount_kurus'] ??= method == 'cash' ? fin : 0;
+        row['card_amount_kurus'] ??= method == 'card' ? fin : 0;
         row['is_dirty'] = 1;
         await txn.insert('sales', row);
       }

@@ -458,4 +458,99 @@ void main() {
       expect(result!.delete, true);
     });
   });
+
+  group('Parçalı ödeme (Nakit + Kredi Kartı)', () {
+    test('parçalı satış raporda nakit/kart toplamlarına ve kısmi iadeye doğru yansır', () async {
+      final db = await AppDatabase.open(path: inMemoryDatabasePath);
+      try {
+        final products = ProductRepository(db);
+        final sales = SaleRepository(db);
+        await products.insert(Product(
+          barcode: '9990001',
+          name: 'Hint Kınası',
+          sellingPriceKurus: Money.netFromGross(5000, 10), // KDV dahil 50,00 TL
+          vatRate: 10,
+          currentStock: 10,
+        ));
+        final p = (await products.getByBarcode('9990001'))!;
+        final cart = SaleCart()
+          ..addUnitProduct(p)
+          ..addUnitProduct(p); // 100,00 TL (KDV dahil)
+        expect(cart.subtotalKurus, 10000);
+
+        final (sale, items) = cart.toRecords(
+          paymentMethod: PaymentMethod.split,
+          finalTotalKurus: 10000,
+          cashAmountKurus: 4000,
+          cardAmountKurus: 6000,
+          now: DateTime(2026, 12, 25, 11, 0),
+        );
+        expect(sale.paymentMethod, PaymentMethod.split);
+        expect(sale.cashAmountKurus, 4000);
+        expect(sale.cardAmountKurus, 6000);
+        expect(sale.isSplitPayment, true);
+        await sales.recordSale(sale, items);
+
+        final report = await sales.getReport(
+          from: DateTime(2026, 12, 25),
+          to: DateTime(2026, 12, 26),
+        );
+        expect(report.saleCount, 1);
+        expect(report.finalTotalKurus, 10000);
+        expect(report.cashTotalKurus, 4000);
+        expect(report.cardTotalKurus, 6000);
+        // 100 TL %10 KDV = 909 kuruş; %60 kart payı -> 545 kuruş
+        expect(report.totalVatKurus, 545);
+
+        // 1 adet kısmi iade (50 TL): nakit 20 TL, kart 30 TL olarak orantılı düşmeli
+        await sales.returnSaleItems(sale.id, {items.single.id: 1});
+        final afterReturn = await sales.getReport(
+          from: DateTime(2026, 12, 25),
+          to: DateTime(2026, 12, 26),
+        );
+        expect(afterReturn.finalTotalKurus, 5000);
+        expect(afterReturn.cashTotalKurus, 2000);
+        expect(afterReturn.cardTotalKurus, 3000);
+      } finally {
+        await db.close();
+      }
+    });
+
+    testWidgets('SaleCheckoutDialog Parçalı modda nakit girilince kartı otomatik hesaplar',
+        (tester) async {
+      const p100 = Product(barcode: '111', name: 'Ürün', sellingPriceKurus: 10000, vatRate: 0);
+      final cart = SaleCart()..addUnitProduct(p100);
+      SaleCheckoutResult? result;
+      await tester.binding.setSurfaceSize(const Size(800, 1400));
+      await tester.pumpWidget(MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () async => result = await showSaleCheckoutDialog(context, cart: cart),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ));
+
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Parçalı'));
+      await tester.pump();
+
+      await tester.enterText(find.widgetWithText(TextField, 'Nakit'), '35');
+      await tester.pump();
+      expect(find.text('65,00'), findsOneWidget);
+
+      await tester.tap(find.textContaining('Onayla (100,00'));
+      await tester.pumpAndSettle();
+
+      expect(result, isNotNull);
+      expect(result!.paymentMethod, PaymentMethod.split);
+      expect(result!.finalTotalKurus, 10000);
+      expect(result!.cashAmountKurus, 3500);
+      expect(result!.cardAmountKurus, 6500);
+    });
+  });
 }

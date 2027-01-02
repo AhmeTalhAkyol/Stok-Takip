@@ -5,7 +5,7 @@ class AppDatabase {
   AppDatabase._(this.db);
   final Database db;
 
-  static const _version = 15;
+  static const _version = 16;
 
   /// [path] verilmezse uygulamanın veritabanı klasörü kullanılır.
   /// Testlerde [inMemoryDatabasePath] verilebilir.
@@ -125,6 +125,26 @@ class AppDatabase {
             'INTEGER NOT NULL DEFAULT 0',
           );
         }
+        if (oldV < 16) {
+          await _addColumnIfMissing(
+            db,
+            'sales',
+            'cash_amount_kurus',
+            'INTEGER NOT NULL DEFAULT 0',
+          );
+          await _addColumnIfMissing(
+            db,
+            'sales',
+            'card_amount_kurus',
+            'INTEGER NOT NULL DEFAULT 0',
+          );
+          await db.execute('''
+            UPDATE sales
+               SET cash_amount_kurus = CASE WHEN payment_method = 'cash' THEN final_total_kurus ELSE 0 END,
+                   card_amount_kurus = CASE WHEN payment_method = 'card' THEN final_total_kurus ELSE 0 END
+             WHERE cash_amount_kurus = 0 AND card_amount_kurus = 0 AND final_total_kurus > 0
+          ''');
+        }
       },
     );
     return AppDatabase._(db);
@@ -235,6 +255,8 @@ class AppDatabase {
         subtotal_kurus INTEGER NOT NULL,
         final_total_kurus INTEGER NOT NULL,
         price_adjustment_kurus INTEGER NOT NULL DEFAULT 0,
+        cash_amount_kurus INTEGER NOT NULL DEFAULT 0,
+        card_amount_kurus INTEGER NOT NULL DEFAULT 0,
         is_cancelled INTEGER NOT NULL DEFAULT 0,
         cancelled_at TEXT,
         is_dirty INTEGER NOT NULL DEFAULT 0

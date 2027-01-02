@@ -39,10 +39,12 @@ create table if not exists public.stock_entries (
 create table if not exists public.sales (
   id uuid primary key,
   sale_date timestamptz not null,
-  payment_method text not null check (payment_method in ('cash', 'card')),
+  payment_method text not null check (payment_method in ('cash', 'card', 'split')),
   subtotal_kurus integer not null check (subtotal_kurus >= 0),
   final_total_kurus integer not null check (final_total_kurus >= 0),
   price_adjustment_kurus integer not null default 0,
+  cash_amount_kurus integer not null default 0 check (cash_amount_kurus >= 0),
+  card_amount_kurus integer not null default 0 check (card_amount_kurus >= 0),
   is_cancelled boolean not null default false,
   cancelled_at timestamptz,
   created_at timestamptz not null default now()
@@ -81,6 +83,14 @@ alter table public.stock_entries add column if not exists vat_rate integer not n
 alter table public.stock_entries add column if not exists expiry_date date;
 alter table public.sales add column if not exists is_cancelled boolean not null default false;
 alter table public.sales add column if not exists cancelled_at timestamptz;
+alter table public.sales add column if not exists cash_amount_kurus integer not null default 0 check (cash_amount_kurus >= 0);
+alter table public.sales add column if not exists card_amount_kurus integer not null default 0 check (card_amount_kurus >= 0);
+alter table public.sales drop constraint if exists sales_payment_method_check;
+alter table public.sales add constraint sales_payment_method_check check (payment_method in ('cash', 'card', 'split'));
+update public.sales
+   set cash_amount_kurus = case when payment_method = 'cash' then final_total_kurus else 0 end,
+       card_amount_kurus = case when payment_method = 'card' then final_total_kurus else 0 end
+ where cash_amount_kurus = 0 and card_amount_kurus = 0 and final_total_kurus > 0;
 alter table public.sale_items add column if not exists is_weighted boolean not null default false;
 alter table public.sale_items add column if not exists vat_rate integer not null default 1;
 alter table public.sale_items add column if not exists vat_kurus integer not null default 0 check (vat_kurus >= 0);

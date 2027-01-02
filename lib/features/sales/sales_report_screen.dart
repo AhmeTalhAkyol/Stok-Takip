@@ -214,7 +214,7 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
                     ],
                   ),
                   Text(
-                    '${sale.paymentMethod.label}  •  Tahsil edilen: ${Money.format(sale.finalTotalKurus, withSymbol: true)}'
+                    '${sale.paymentSummary}  •  Tahsil edilen: ${Money.format(sale.finalTotalKurus, withSymbol: true)}'
                     '${sale.priceAdjustmentKurus == 0 ? '' : '  •  Fark: ${sale.priceAdjustmentKurus > 0 ? '+' : ''}${Money.format(sale.priceAdjustmentKurus, withSymbol: true)}'}',
                     style: theme.textTheme.bodySmall,
                   ),
@@ -947,9 +947,11 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
                                 leading: Icon(
                                   sh.sale.isCancelled
                                       ? Icons.cancel_outlined
-                                      : (sh.sale.paymentMethod == PaymentMethod.card
-                                          ? Icons.credit_card
-                                          : Icons.payments_outlined),
+                                      : switch (sh.sale.paymentMethod) {
+                                          PaymentMethod.card => Icons.credit_card,
+                                          PaymentMethod.split => Icons.call_split,
+                                          PaymentMethod.cash => Icons.payments_outlined,
+                                        },
                                   color: sh.sale.isCancelled ? theme.colorScheme.error : null,
                                 ),
                                 title: Text(
@@ -962,6 +964,7 @@ class _SalesReportScreenState extends State<SalesReportScreen> {
                                   sh.sale.isCancelled
                                       ? 'İPTAL / İADE EDİLDİ • ${sh.itemCount} kalem'
                                       : '${sh.itemCount} kalem'
+                                          '${sh.sale.isSplitPayment ? '  •  ${sh.sale.paymentSummary}' : ''}'
                                           '${sh.sale.priceAdjustmentKurus == 0 ? '' : '  •  Fark: ${sh.sale.priceAdjustmentKurus > 0 ? '+' : ''}${Money.format(sh.sale.priceAdjustmentKurus, withSymbol: true)}'}',
                                 ),
                                 trailing: Text(
